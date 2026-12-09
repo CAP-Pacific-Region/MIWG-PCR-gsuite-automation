@@ -31,6 +31,17 @@ by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a
 type is refused, and the cadet-transition Level I exemption is not applied (it needs
 cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
+### Added — `helpdesk-agent/Approval.gs` 0.4.0: approvals, ledger state machine, re-plan guard
+
+A staged plan is approved by a private HESK staff note, `/approve <plan id>`: only from an
+active staff user other than the agent (optionally on `HESK_APPROVER_IDS`), only for that plan,
+only after it was staged. The ledger moves `staged → approved → …` by a single conditional
+`UPDATE`, so two runs cannot both claim a plan. An approved plan is **re-planned against live
+state** and must produce the same plan id, otherwise it goes `stale` with a note and nothing is
+done; a stored plan is never replayed. Executes nothing yet. New ledger columns and grants in the
+README (`approved_by`, `approval_note_id`, `approved_at`, `detail`; `UPDATE` on the ledger,
+`SELECT` on `hesk_users`). Tests: `test/HelpdeskAgent.approval.test.js`, mutation-checked.
+
 ### Added — `helpdesk-agent/Ranking.gs` 0.3.0: `src/`'s duplicate-account ranking
 
 When a member holds several accounts the agent acts on the one they actually use — most recent

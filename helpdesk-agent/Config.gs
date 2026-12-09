@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.3.0
+ * Version: 0.4.0
  * Date: 2026-12-09
- * Changes: 0.3.0 — AGENT_LIVE_TWIN_DAYS.
+ * Changes: 0.4.0 — HESK_APPROVER_IDS.
+ *   0.3.0 — AGENT_LIVE_TWIN_DAYS.
  *   0.2.0 — profile eligibility rules (mirrors src/config.gs).
  *   0.1.0 — scaffold: read-only classify-and-plan.
  ***********************************************/
@@ -82,6 +83,13 @@ function getAgentConfig_() {
     /** HESK category ids. A ticket filed in one is classified high-confidence. */
     CATEGORY_2SV: int('HESK_CATEGORY_2SV', 0),
     CATEGORY_ACCOUNT: int('HESK_CATEGORY_ACCOUNT', 0),
+
+    /**
+     * HESK staff user ids allowed to approve a plan. Blank (default) means any ACTIVE
+     * staff user other than the agent itself. Set it to narrow approval to named
+     * people; it can only narrow, never widen.
+     */
+    APPROVER_IDS: list('HESK_APPROVER_IDS').map(Number).filter(function (n) { return n > 0; }),
 
     /** The HESK staff user id the agent's notes are posted as (stage mode). */
     HESK_AGENT_USER_ID: int('HESK_AGENT_USER_ID', 0),

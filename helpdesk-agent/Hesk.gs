@@ -2,9 +2,10 @@
  * File: Hesk.gs
  * Description: The only file that talks to the HESK database, over JDBC.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.1.0
+ * Version: 0.4.0
  * Date: 2026-12-09
- * Changes: 0.1.0 — scaffold. Written against HESK's documented schema, NOT yet
+ * Changes: 0.4.0 — ledger state machine; approval and revalidation fetchers.
+ *   0.1.0 — scaffold. Written against HESK's documented schema, NOT yet
  *   run against a live instance: verify on a staging copy first (see README).
  ***********************************************/
 
@@ -17,7 +18,8 @@
  * HESK tables used (names are <prefix> + the below):
  *   tickets  id, trackid, name, email, category, subject, message, dt, status
  *            status 0 = New
- *   notes    ticket, who, dt, message   (private staff notes)
+ *   notes    id, ticket, who, dt, message   (private staff notes)
+ *   users    id, name, active               (HESK staff; active = '1')
  * Plus the agent's own ledger, created by the SQL in README.md:
  *   agent_actions  PK (ticket_id, instance)
  */
@@ -125,4 +127,91 @@ function heskPostNote_(conn, cfg, ticketId, text) {
   return heskExec_(conn,
     'INSERT INTO ' + p + 'notes (ticket, who, dt, message) VALUES (?, ?, NOW(), ?)',
     [Number(ticketId), cfg.HESK_AGENT_USER_ID, heskEscape_(text)]);
+}
+
+// ---------------------------------------------------------------------------
+// LEDGER STATE MACHINE
+//
+//   staged ──approved──▶ executed
+//      │          └────▶ failed
+//      └──▶ stale ◀─────┘          (approved can also go stale)
+//   skipped, escalated: terminal on arrival (a human, or nobody, owns them)
+//
+// A transition is ONE conditional UPDATE — `WHERE state = <from>` — and succeeds
+// only if exactly one row changed. That is the claim: two overlapping runs, or two
+// instances, can both try to move a row, and the database lets exactly one win.
+// The script lock makes that unlikely; this makes it impossible.
+// ---------------------------------------------------------------------------
+
+const HESK_TRANSITIONS = {
+  staged: ['approved', 'stale'],
+  approved: ['executed', 'failed', 'stale']
+};
+
+/**
+ * Moves a ledger row from one state to another, atomically.
+ *
+ * @param {Object} conn
+ * @param {Object} cfg
+ * @param {string|number} ticketId
+ * @param {string} from
+ * @param {string} to
+ * @param {{approvedBy: number, approvalNoteId: number, detail: string}} [fields]
+ * @returns {boolean} true if THIS call made the move; false if the row was no longer
+ *   in `from` (someone else moved it first) — the caller must then do nothing
+ * @throws on a transition the state machine does not allow
+ */
+function heskTransition_(conn, cfg, ticketId, from, to, fields) {
+  if ((HESK_TRANSITIONS[from] || []).indexOf(to) === -1) {
+    throw new Error('Illegal ledger transition ' + from + ' -> ' + to);
+  }
+  const f = fields || {};
+  const sets = ['state = ?', 'updated_at = NOW()'];
+  const params = [to];
+  if (f.approvedBy != null) {
+    sets.push('approved_by = ?', 'approval_note_id = ?', 'approved_at = NOW()');
+    params.push(Number(f.approvedBy), Number(f.approvalNoteId));
+  }
+  if (f.detail != null) {
+    sets.push('detail = ?');
+    params.push(String(f.detail).slice(0, 255));
+  }
+  params.push(Number(ticketId), cfg.POPULATION, from);
+
+  return heskExec_(conn,
+    'UPDATE ' + cfg.TABLE_PREFIX + 'agent_actions SET ' + sets.join(', ') +
+    ' WHERE ticket_id = ? AND instance = ? AND state = ?',
+    params) === 1;
+}
+
+/** This instance's ledger rows in one state, oldest first. */
+function heskFetchLedger_(conn, cfg, state) {
+  return heskQuery_(conn,
+    'SELECT ticket_id, trackid, plan_json, created_at FROM ' + cfg.TABLE_PREFIX + 'agent_actions ' +
+    'WHERE instance = ? AND state = ? ORDER BY ticket_id ASC LIMIT ?',
+    [cfg.POPULATION, state, cfg.BATCH_SIZE]);
+}
+
+/** Every private note on a ticket, oldest first. */
+function heskFetchNotes_(conn, cfg, ticketId) {
+  return heskQuery_(conn,
+    'SELECT id, who, dt, message FROM ' + cfg.TABLE_PREFIX + 'notes WHERE ticket = ? ORDER BY id ASC',
+    [Number(ticketId)]);
+}
+
+/** One HESK staff user, or null. */
+function heskFetchStaffUser_(conn, cfg, userId) {
+  const rows = heskQuery_(conn,
+    'SELECT id, name, active FROM ' + cfg.TABLE_PREFIX + 'users WHERE id = ?',
+    [Number(userId)]);
+  return rows[0] || null;
+}
+
+/** One ticket as it is NOW, or null. */
+function heskFetchTicket_(conn, cfg, ticketId) {
+  const rows = heskQuery_(conn,
+    'SELECT id, trackid, name, email, category, subject, message, dt, status FROM ' +
+    cfg.TABLE_PREFIX + 'tickets WHERE id = ?',
+    [Number(ticketId)]);
+  return rows[0] || null;
 }

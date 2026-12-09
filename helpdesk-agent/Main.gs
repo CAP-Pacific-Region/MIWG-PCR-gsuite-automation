@@ -3,9 +3,10 @@
  * Description: Entry points and the run loop: fetch tickets, classify, plan,
  * and (in stage mode) record and annotate. Changes nothing in Workspace.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.1.0
+ * Version: 0.4.0
  * Date: 2026-12-09
- * Changes: 0.1.0 — scaffold.
+ * Changes: 0.4.0 — approvals pass; staged note carries the approve line.
+ *   0.1.0 — scaffold.
  ***********************************************/
 
 /**
@@ -41,11 +42,11 @@ function runAgentWithLock_(cfg) {
   try {
     const conn = heskConnect_(cfg);
     try {
-      return runAgentOnce_(cfg, {
-        conn: conn,
-        deps: agentRealDeps_(cfg),
-        audit: agentAudit_
-      });
+      const io = { conn: conn, deps: agentRealDeps_(cfg), audit: agentAudit_ };
+      const intake = runAgentOnce_(cfg, io);
+      // After intake, so a ticket staged this run is not looked at for approval until
+      // the next one: a staffer cannot have answered a note posted seconds ago.
+      return { intake: intake, approvals: processApprovals_(cfg, io) };
     } finally {
       conn.close();
     }
@@ -117,6 +118,9 @@ function agentNoteText_(plan) {
   }
   const hint = agentReasonHint_(plan.reason);
   if (hint) lines.push('Note: ' + hint);
+  if (AGENT_APPROVABLE_ACTIONS.indexOf(plan.action) !== -1) {
+    lines.push('\nTo approve, add a private note containing exactly:  /approve ' + agentPlanId_(plan));
+  }
   if (plan.reply) lines.push('\nDraft reply:\n' + plan.reply);
   return lines.join('\n');
 }

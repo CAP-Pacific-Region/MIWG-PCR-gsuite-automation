@@ -1,11 +1,11 @@
-# helpdesk-agent — HESK ticket agent (Phase 1: classify and stage)
+# helpdesk-agent — HESK ticket agent (classify, stage, approve)
 
 A fifth standalone Apps Script project. It watches the HESK help desk
 (`support.pcrcap.org`) for two kinds of ticket — **two-step verification trouble**
 and **email-account requests** — works out the right action, drafts the reply,
 and stages both for a human to approve.
 
-**Phase 1 changes nothing in Workspace.** Its OAuth scopes are read-only (see
+**Nothing here changes Workspace yet.** Its OAuth scopes are read-only (see
 `appsscript.json`), so a bug cannot add a group member even by accident.
 
 ## How a ticket flows
@@ -20,6 +20,7 @@ HESK new ticket → Classifier → Planner (identity gate) → dry-run: log only
 | `Classifier.gs` | Label a ticket `2sv` / `new-account` / `other` | none |
 | `Planner.gs` | Identity gate + the plan and draft reply | none (deps injected) |
 | `Ranking.gs` | Which of a member's accounts they actually use (port of `src/`'s ranking) | none |
+| `Approval.gs` | Staff `/approve` note → approved plan, re-checked against live state before anything may act | none (reads/writes ledger + notes) |
 | `Eligibility.gs` | Would the nightly run create this member an account here? (port of `src/`'s gate) | none |
 | `Hesk.gs` | The only file that talks to MySQL (JDBC, bound parameters) | DB |
 | `Directory.gs` | Read-only CAPWATCH / Directory / group lookups | reads |
@@ -54,8 +55,9 @@ days), so an exemption cannot become permanent.
    CREATE USER 'gas_agent'@'%' IDENTIFIED BY '...';
    GRANT SELECT ON hesk.hesk_tickets TO 'gas_agent'@'%';
    GRANT SELECT ON hesk.hesk_categories TO 'gas_agent'@'%';
-   GRANT INSERT ON hesk.hesk_notes TO 'gas_agent'@'%';
-   GRANT SELECT, INSERT ON hesk.hesk_agent_actions TO 'gas_agent'@'%';
+   GRANT SELECT ON hesk.hesk_users TO 'gas_agent'@'%';
+   GRANT SELECT, INSERT ON hesk.hesk_notes TO 'gas_agent'@'%';
+   GRANT SELECT, INSERT, UPDATE ON hesk.hesk_agent_actions TO 'gas_agent'@'%';
 
    CREATE TABLE hesk.hesk_agent_actions (
      ticket_id  INT UNSIGNED NOT NULL,
@@ -63,10 +65,14 @@ days), so an exemption cannot become permanent.
      trackid    VARCHAR(13)  NOT NULL,
      category   VARCHAR(16)  NOT NULL,
      action     VARCHAR(24)  NOT NULL,
-     state      VARCHAR(16)  NOT NULL,          -- skipped | escalated | staged
+     state      VARCHAR(16)  NOT NULL,          -- skipped | escalated | staged | approved | executed | failed | stale
      plan_json  TEXT         NOT NULL,
      created_at DATETIME     NOT NULL,
      updated_at DATETIME     NOT NULL,
+     approved_by      INT UNSIGNED NULL,       -- HESK staff id who approved
+     approval_note_id INT UNSIGNED NULL,
+     approved_at      DATETIME     NULL,
+     detail     VARCHAR(255) NULL,              -- why a plan went stale / failed
      PRIMARY KEY (ticket_id, instance)
    );
    ```
@@ -81,6 +87,7 @@ days), so an exemption cannot become permanent.
    | `HESK_AGENT_USER_ID` | staff user the notes post as |
    | `AGENT_MODE` | `dry-run` (default) or `stage` |
    | `AGENT_ESCALATES_UNMATCHED` | `true` on the **seniors** instance only |
+   | `HESK_APPROVER_IDS` | optional, comma-separated HESK staff ids allowed to approve; blank = any active staff user except the agent |
    | `AGENT_LIVE_TWIN_DAYS` | default `30`: a second active account used this recently blocks the pick |
    | `AGENT_EXCLUDED_ORG_IDS` | optional: holding-unit org ids, overriding the profile's (they differ per wing) |
    | `TENANT_DOMAIN`, `TENANT_EMAIL_DOMAIN`, `TENANT_WING`, `TENANT_PROFILE`, `TENANT_CAPWATCH_DATA_FOLDER_ID`, `TENANT_2SV_SETUP_GROUP` | as in `src/` |
@@ -90,6 +97,25 @@ days), so an exemption cannot become permanent.
    senders.
 5. Run `previewHelpdeskAgent()` from the editor (forces dry-run), read the log,
    then set `AGENT_MODE=stage` and run `installHelpdeskAgentTrigger()`.
+
+## Approving a plan
+
+A staged note ends with the exact line to type. A staffer adds a **private note** to the ticket
+containing only `/approve <plan id>`. A requester cannot write a staff note, so the approval
+can't be forged by whoever filed the ticket. It is honoured only if the author is an **active
+staff user other than the agent** (and on `HESK_APPROVER_IDS` when that is set), the id matches
+**this** plan, and the note is later than the staging. The approver is recorded on the ledger row.
+
+Approval is **not** execution, and a stored plan is never replayed. After an approval is claimed
+(`staged → approved`, one conditional `UPDATE`, so only one run can win), the agent re-runs the
+whole planner against live state and needs the **same plan id** back. If the member enrolled, was
+suspended, became an admin, a colleague already resolved the ticket, or anything else shifted, the
+plan goes `stale`, staff are told in a note, and nothing is done. The plan id covers *what would be
+done, to whom* (action, CAPID, account, group), not the draft wording, so editing a reply does not
+invalidate an approval. Approval handling only runs in `stage` mode.
+
+**Executing an approved plan is not built yet** (Phase 2 step 4). Today an approved, still-valid
+plan simply waits; the agent says so in a note.
 
 ## Before trusting it
 
@@ -119,7 +145,8 @@ days), so an exemption cannot become permanent.
 ## Phases
 
 1. **Now:** classify, plan, stage (this scaffold).
-2. ~~Port the eligibility gate~~ (0.2.0) and ~~the account ranking~~ (0.3.0) — done. Widen scopes
+2. ~~Port the eligibility gate~~ (0.2.0), ~~the account ranking~~ (0.3.0), ~~ledger state machine,
+   approval reader and re-plan guard~~ (0.4.0) — done. Next: widen scopes
    (`admin.directory.group.member`, user create) in a reviewed change; add an
    **execute** step that runs a staged plan once a staffer approves it in HESK,
    posts the public reply and resolves the ticket.
