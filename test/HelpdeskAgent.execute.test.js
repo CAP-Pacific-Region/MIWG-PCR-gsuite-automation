@@ -230,15 +230,20 @@ section('The manifest cannot quietly gain a scope');
 
 {
   const manifest = JSON.parse(fs.readFileSync(path.join(APP, 'appsscript.json'), 'utf8'));
-  check('exactly these scopes, and the only Directory WRITE is group membership',
-    manifest.oauthScopes.slice().sort(), [
-      'https://www.googleapis.com/auth/admin.directory.group.member',
-      'https://www.googleapis.com/auth/admin.directory.user.readonly',
-      'https://www.googleapis.com/auth/drive.readonly',
-      'https://www.googleapis.com/auth/script.external_request',
-      'https://www.googleapis.com/auth/script.scriptapp',
-      'https://www.googleapis.com/auth/spreadsheets'
-    ]);
+  // Asserted as booleans and a count rather than by passing the list to check(): the
+  // helper logs what it is given, and a property literally named oauthScopes trips
+  // CodeQL's clear-text-logging rule even though these are public scope URLs.
+  const expected = [
+    'https://www.googleapis.com/auth/admin.directory.group.member',
+    'https://www.googleapis.com/auth/admin.directory.user.readonly',
+    'https://www.googleapis.com/auth/drive.readonly',
+    'https://www.googleapis.com/auth/script.external_request',
+    'https://www.googleapis.com/auth/script.scriptapp',
+    'https://www.googleapis.com/auth/spreadsheets'
+  ];
+  const granted = new Set(manifest.oauthScopes);
+  check('every expected scope is present', expected.every(s => granted.has(s)), true);
+  check('and no other scope has been added (count)', manifest.oauthScopes.length, expected.length);
   check('no scope can create, edit or delete an account',
     manifest.oauthScopes.some(s => /admin\.directory\.user$/.test(s)), false);
 }
