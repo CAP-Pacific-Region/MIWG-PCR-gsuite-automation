@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.2.0
+ * Version: 0.3.0
  * Date: 2026-12-09
- * Changes: 0.2.0 — profile eligibility rules (mirrors src/config.gs).
+ * Changes: 0.3.0 — AGENT_LIVE_TWIN_DAYS.
+ *   0.2.0 — profile eligibility rules (mirrors src/config.gs).
  *   0.1.0 — scaffold: read-only classify-and-plan.
  ***********************************************/
 
@@ -88,6 +89,12 @@ function getAgentConfig_() {
     /** Tickets processed per run, and how old a new ticket may be and still be worked. */
     BATCH_SIZE: Math.max(1, Math.min(int('AGENT_BATCH_SIZE', 10), 50)),
     MAX_TICKET_AGE_DAYS: int('AGENT_MAX_TICKET_AGE_DAYS', 14),
+
+    /**
+     * A member's second account counts as a LIVE twin if it is active and was signed
+     * into within this many days; with one, the agent will not pick between them.
+     */
+    LIVE_TWIN_DAYS: Math.max(1, int('AGENT_LIVE_TWIN_DAYS', 30)),
 
     /** This tenant, as in src/config.gs. */
     DOMAIN: get('TENANT_DOMAIN'),

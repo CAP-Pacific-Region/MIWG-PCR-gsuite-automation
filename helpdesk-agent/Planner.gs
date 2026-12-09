@@ -3,9 +3,10 @@
  * Description: Turns a classified ticket into a plan — the action to take and a
  * draft reply — or a refusal. Pure: every lookup goes through `deps`.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.1.0
+ * Version: 0.3.0
  * Date: 2026-12-09
- * Changes: 0.1.0 — scaffold.
+ * Changes: 0.3.0 — resolveAccount takes the member; plans carry alsoHas.
+ *   0.1.0 — scaffold.
  ***********************************************/
 
 /**
@@ -28,7 +29,7 @@
  *
  * deps (all injected, so this file runs under Node):
  *   findMembersByEmail(email)  -> [{capid, type, status, firstName, lastName}]
- *   resolveAccount(capid)      -> {accounts: [...], chosen: account|null}
+ *   resolveAccount(member)     -> {accounts: [...], chosen: account|null, others: [email]}
  *   inGroup(group, email)      -> boolean
  *   eligibleForAccount(member) -> {eligible: boolean, reason: string}
  */
@@ -40,7 +41,7 @@ function agentPopulationOf_(member) {
 
 function agentPlan_(action, fields) {
   return Object.assign({
-    action: action, reason: '', capid: '', account: '', group: '',
+    action: action, reason: '', capid: '', account: '', group: '', alsoHas: [],
     reply: '', confidence: 'high'
   }, fields || {});
 }
@@ -91,7 +92,7 @@ function planTicket_(ticket, classification, deps, cfg) {
 }
 
 function planTwoSv_(member, deps, cfg, base) {
-  const resolved = deps.resolveAccount(member.capid);
+  const resolved = deps.resolveAccount(member);
 
   if (resolved.accounts.length === 0) {
     return agentPlan_('escalate', Object.assign({ reason: 'no-account-to-enroll' }, base));
@@ -101,7 +102,7 @@ function planTwoSv_(member, deps, cfg, base) {
   }
 
   const account = resolved.chosen;
-  const withAccount = Object.assign({ account: account.email }, base);
+  const withAccount = Object.assign({ account: account.email, alsoHas: resolved.others || [] }, base);
 
   // Never touch an admin: a 2SV exemption on an admin account is the single most
   // valuable thing an attacker could talk this agent into.
@@ -135,7 +136,7 @@ function planTwoSv_(member, deps, cfg, base) {
 }
 
 function planNewAccount_(member, deps, cfg, base) {
-  const resolved = deps.resolveAccount(member.capid);
+  const resolved = deps.resolveAccount(member);
 
   if (resolved.accounts.length > 0) {
     const shown = resolved.chosen ? resolved.chosen.email : '';

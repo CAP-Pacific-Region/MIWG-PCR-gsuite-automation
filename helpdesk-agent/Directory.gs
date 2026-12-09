@@ -3,9 +3,10 @@
  * Description: Read-only lookups the planner needs — CAPWATCH members by email,
  * Workspace accounts by CAPID, group membership. Nothing here writes.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.2.0
+ * Version: 0.3.0
  * Date: 2026-12-09
- * Changes: 0.2.0 — real eligibility gate (Eligibility.gs); members carry orgid + rank.
+ * Changes: 0.3.0 — account ranking (Ranking.gs); retired twins no longer counted.
+ *   0.2.0 — real eligibility gate (Eligibility.gs); members carry orgid + rank.
  *   0.1.0 — scaffold.
  ***********************************************/
 
@@ -14,10 +15,9 @@
  * Accounts.gs (a script project cannot call another's functions without becoming
  * a library). Where the originals are clever, this is cautious:
  *
- *   - with more than one account for a CAPID there is no "authoritative" pick —
- *     the planner escalates. admin-webapp ranks duplicate twins on lastLogin;
- *     porting that is a Phase 2 task, and a wrong guess here would park the dead
- *     twin in the 2SV group while the live one stays locked out.
+ *   - with more than one account for a CAPID the pick is src/'s own ranking
+ *     (Ranking.gs, login history first), PLUS a live-twin guard: when the
+ *     runner-up is also active and recently used, the agent declines to choose.
  *   - eligibility is src/'s own gate, ported in Eligibility.gs — except the
  *     cadet-transition Level I exemption, which needs cross-tenant credentials
  *     and so fails closed (escalates with a hint).
@@ -93,13 +93,16 @@ function agentAccountsByCapid_(capid) {
       pageToken: pageToken
     });
     (page.users || []).forEach(function (u) {
-      const ids = (u.externalIds || []).map(function (i) { return String(i && i.value || '').trim(); });
-      if (ids.indexOf(capid) === -1 && String(u.employeeId || '').trim() !== capid) return;
+      // Live carriers only: a retired twin's marker is not a CAPID (Ranking.gs).
+      if (agentCapidsFromUser_(u).indexOf(capid) === -1) return;
       out.push({
         email: u.primaryEmail,
         suspended: !!u.suspended,
         admin: u.isAdmin === true || u.isDelegatedAdmin === true,
-        enrolledIn2Sv: u.isEnrolledIn2Sv === true
+        enrolledIn2Sv: u.isEnrolledIn2Sv === true,
+        created: u.creationTime || null,
+        lastLogin: u.lastLoginTime || null,
+        neverSignedIn: agentNeverLoggedIn_(u.lastLoginTime)
       });
     });
     pageToken = page.nextPageToken;
@@ -107,9 +110,8 @@ function agentAccountsByCapid_(capid) {
   return out;
 }
 
-function agentResolveAccount_(capid) {
-  const accounts = agentAccountsByCapid_(capid);
-  return { accounts: accounts, chosen: accounts.length === 1 ? accounts[0] : null };
+function agentResolveAccount_(cfg, member) {
+  return agentResolveFromAccounts_(agentAccountsByCapid_(member.capid), member, cfg, Date.now());
 }
 
 function agentInGroup_(group, email) {
@@ -136,7 +138,7 @@ function agentEligibleForAccount_(cfg, member) {
 function agentRealDeps_(cfg) {
   return {
     findMembersByEmail: function (email) { return agentFindMembersByEmail_(cfg, email); },
-    resolveAccount: agentResolveAccount_,
+    resolveAccount: function (member) { return agentResolveAccount_(cfg, member); },
     inGroup: agentInGroup_,
     eligibleForAccount: function (member) { return agentEligibleForAccount_(cfg, member); }
   };

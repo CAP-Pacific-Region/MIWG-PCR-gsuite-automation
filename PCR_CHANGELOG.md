@@ -31,6 +31,16 @@ by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a
 type is refused, and the cadet-transition Level I exemption is not applied (it needs
 cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
+### Added — `helpdesk-agent/Ranking.gs` 0.3.0: `src/`'s duplicate-account ranking
+
+When a member holds several accounts the agent acts on the one they actually use — most recent
+login first, then active, tenant domain, canonical name, no collision suffix, newest — and no
+longer counts a retired twin (`duplicate_retired_capid` marker) as a live account. Pinned against
+`src/` and `admin-webapp/` over 600 generated account sets. Added: a **live-twin guard** — if
+the runner-up is also active and signed in within 30 days (`AGENT_LIVE_TWIN_DAYS`) the agent
+escalates instead of choosing, because parking the wrong twin in the 2SV group would leave the
+account actually in use locked out while the ticket reads as handled.
+
 ## [2026-10-12] — the backfill duplicated rows for any month but this one
 
 ### Fixed — SendRetentionEmail.gs 1.10.0: duplicate protection read the wrong month

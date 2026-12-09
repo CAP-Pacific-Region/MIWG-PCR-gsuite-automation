@@ -128,6 +128,16 @@ check('already enrolled means a lost device, which needs a human',
 check('two accounts for the CAPID -> escalate, no guessing',
   plan(twoSv, deps({ members: [senior], resolved: { accounts: [account(), account({ email: 'd.okonkwo@example.org' })], chosen: null } })).reason,
   'ambiguous-account');
+const dupPlan = plan(twoSv, deps({ members: [senior], resolved: {
+  accounts: [account(), account({ email: 'dana.okonkwo.2@example.org' })],
+  chosen: account(), others: ['dana.okonkwo.2@example.org'] } }));
+check('a ranked duplicate is acted on (the chosen one) and the other is reported',
+  [dupPlan.action, dupPlan.account, dupPlan.alsoHas],
+  ['add-2sv-group', 'dana.okonkwo@example.org', ['dana.okonkwo.2@example.org']]);
+check('the staff note names the other account',
+  /dana\.okonkwo\.2@example\.org/.test(mod.agentNoteText_(dupPlan)), true);
+check('a plan with no duplicates says nothing about other accounts',
+  /Also holds/.test(mod.agentNoteText_(ok)), false);
 check('no account at all -> escalate',
   plan(twoSv, deps({ members: [senior], resolved: { accounts: [], chosen: null } })).reason, 'no-account-to-enroll');
 check('already in the group -> reply only, no second add',

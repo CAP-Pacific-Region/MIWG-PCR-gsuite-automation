@@ -19,6 +19,7 @@ HESK new ticket → Classifier → Planner (identity gate) → dry-run: log only
 |---|---|---|
 | `Classifier.gs` | Label a ticket `2sv` / `new-account` / `other` | none |
 | `Planner.gs` | Identity gate + the plan and draft reply | none (deps injected) |
+| `Ranking.gs` | Which of a member's accounts they actually use (port of `src/`'s ranking) | none |
 | `Eligibility.gs` | Would the nightly run create this member an account here? (port of `src/`'s gate) | none |
 | `Hesk.gs` | The only file that talks to MySQL (JDBC, bound parameters) | DB |
 | `Directory.gs` | Read-only CAPWATCH / Directory / group lookups | reads |
@@ -80,6 +81,7 @@ days), so an exemption cannot become permanent.
    | `HESK_AGENT_USER_ID` | staff user the notes post as |
    | `AGENT_MODE` | `dry-run` (default) or `stage` |
    | `AGENT_ESCALATES_UNMATCHED` | `true` on the **seniors** instance only |
+   | `AGENT_LIVE_TWIN_DAYS` | default `30`: a second active account used this recently blocks the pick |
    | `AGENT_EXCLUDED_ORG_IDS` | optional: holding-unit org ids, overriding the profile's (they differ per wing) |
    | `TENANT_DOMAIN`, `TENANT_EMAIL_DOMAIN`, `TENANT_WING`, `TENANT_PROFILE`, `TENANT_CAPWATCH_DATA_FOLDER_ID`, `TENANT_2SV_SETUP_GROUP` | as in `src/` |
 
@@ -106,13 +108,18 @@ days), so an exemption cannot become permanent.
   with a note telling staff to check for a cadet-tenant account.
 - A missing `MbrAchievements.txt` / `SeniorLevel.txt` **stops the ticket** (it retries next run)
   rather than reading as "no Level I".
-- With several accounts for one CAPID the planner escalates rather than ranking
-  them as `admin-webapp/` does.
+- **With several accounts for one CAPID the agent uses `src/`'s ranking** (`Ranking.gs`: most
+  recent login first — the canonical-looking twin is usually the dead one), and counts only
+  *live* carriers: a retired twin's `duplicate_retired_capid` marker is not a CAPID. The ranking
+  and that filter are run against both `src/` and `admin-webapp/` over generated account sets
+  (`test/HelpdeskAgent.ranking.test.js`). One addition: if the runner-up is also **active and
+  signed in within `AGENT_LIVE_TWIN_DAYS`** (default 30) the member may use both, so the agent
+  declines to pick and escalates. Lower-ranked dormant twins are listed in the staff note.
 
 ## Phases
 
 1. **Now:** classify, plan, stage (this scaffold).
-2. ~~Port the eligibility gate~~ (done, 0.2.0). Port the duplicate-account ranking; widen scopes
+2. ~~Port the eligibility gate~~ (0.2.0) and ~~the account ranking~~ (0.3.0) — done. Widen scopes
    (`admin.directory.group.member`, user create) in a reviewed change; add an
    **execute** step that runs a staged plan once a staffer approves it in HESK,
    posts the public reply and resolves the ticket.
