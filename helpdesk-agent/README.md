@@ -44,8 +44,9 @@ days), so an exemption cannot become permanent.
 
 1. **Script project (seniors) exists:** target `helpdesk-agent-seniors.clasp.json`; deploy with
    `npm run push:helpdesk:seniors` (`--force`: the repo's manifest wins). Nothing to deploy as a
-   web app. For the cadets instance, create a second project under the cadet tenant's admin
-   and add `helpdesk-agent-cadets.clasp.json` plus matching `package.json` scripts.
+   web app. The cadets instance has its own project owned by a cadet-tenant admin
+   (`helpdesk-agent-cadets.clasp.json`, `npm run push:helpdesk:cadets`; those scripts use
+   clasp's named login `--user cadets`, created with `npx clasp login --user cadets`).
 2. **Allow Google's IP ranges** on the HESK database host, and create a DB user:
    ```sql
    CREATE USER 'gas_agent'@'%' IDENTIFIED BY '...';
