@@ -10,6 +10,17 @@ Individual source files carry their own SemVer version in their header
 (see [docs/VERSIONING.md](docs/VERSIONING.md)); the per-file version is noted
 next to each entry below.
 
+## [2026-12-09] — HESK help-desk agent scaffold (Phase 1)
+
+### Added — `helpdesk-agent/` 0.1.0: a fifth script project
+
+Watches HESK for two-step-verification and email-account tickets, classifies them, applies an
+identity gate (act only on the member CAPWATCH ties to the sender's address, found by CAPID —
+never on anything named in the ticket body), and stages a proposed action plus draft reply as a
+private HESK staff note. **Read-only scopes: it changes nothing in Workspace.** Account
+requests always escalate until the eligibility gate is ported. Not yet run against a live HESK
+instance — see `helpdesk-agent/README.md`. Tests: `test/HelpdeskAgent.test.js`.
+
 ## [2026-10-12] — the backfill duplicated rows for any month but this one
 
 ### Fixed — SendRetentionEmail.gs 1.10.0: duplicate protection read the wrong month

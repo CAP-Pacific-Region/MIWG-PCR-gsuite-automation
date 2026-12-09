@@ -1,0 +1,116 @@
+/***********************************************
+ * File: Config.gs
+ * Description: Per-tenant configuration for the HESK help-desk agent.
+ * Author: Maj Isaac Wilson IV, California Wing
+ * Version: 0.1.0
+ * Date: 2026-12-09
+ * Changes: 0.1.0 — scaffold: read-only classify-and-plan.
+ ***********************************************/
+
+/**
+ * WHAT THIS PROJECT IS
+ *
+ * A fifth standalone Apps Script project (after src/, signature-webapp/,
+ * admin-webapp/ and the alias app). It watches the HESK help desk for two kinds
+ * of ticket — two-step verification trouble and email-account requests — works
+ * out what the right action is, and stages it for a human to approve.
+ *
+ * PHASE 1 (this scaffold) NEVER CHANGES ANYTHING IN WORKSPACE. Its OAuth scopes
+ * are read-only on purpose: the Directory scopes cannot add a group member even
+ * if a bug asked them to. Executing an action is Phase 2 and needs a scope
+ * widening, which is a deliberate, reviewable change to appsscript.json.
+ *
+ * Like every other project here, tenant values are Script Properties, never
+ * literals: `clasp push` overwrites source files but not properties. The TENANT_*
+ * names match src/'s, so a tenant's values copy across unchanged.
+ */
+
+/** Modes, weakest first. Anything unrecognised falls back to the weakest. */
+const AGENT_MODES = ['dry-run', 'stage'];
+
+/**
+ * @returns {Object} the agent's configuration, read fresh from Script Properties
+ */
+function getAgentConfig_() {
+  const p = PropertiesService.getScriptProperties();
+  const get = function (key, fallback) {
+    const v = p.getProperty(key);
+    return (v === null || String(v).trim() === '') ? (fallback || '') : String(v).trim();
+  };
+  const int = function (key, fallback) {
+    const n = parseInt(get(key), 10);
+    return isNaN(n) ? fallback : n;
+  };
+
+  const requestedMode = get('AGENT_MODE', 'dry-run').toLowerCase();
+
+  return {
+    /**
+     * 'dry-run' — read tickets, log the plan, write NOTHING anywhere (default).
+     * 'stage'   — also record the plan in the ledger table and post it to the
+     *             ticket as a private staff note. Still changes nothing in
+     *             Workspace; a human approves and acts.
+     */
+    MODE: AGENT_MODES.indexOf(requestedMode) === -1 ? 'dry-run' : requestedMode,
+
+    /**
+     * JDBC URL of the HESK database, e.g. jdbc:mysql://db.example.org:3306/hesk.
+     * The DB user should be able to SELECT on the HESK tables and INSERT/UPDATE
+     * the ledger table and nothing else. Apps Script connects from Google's
+     * published IP ranges, which the database host must allow.
+     */
+    DB_URL: get('HESK_DB_URL'),
+    DB_USER: get('HESK_DB_USER'),
+    DB_PASSWORD: get('HESK_DB_PASSWORD'),
+
+    /**
+     * HESK table prefix (default 'hesk_'). It is concatenated into SQL, which
+     * cannot be parameterised, so it is validated to identifier characters here
+     * rather than trusted: a malformed property must not become injection.
+     */
+    TABLE_PREFIX: agentSafePrefix_(get('HESK_TABLE_PREFIX', 'hesk_')),
+
+    /** HESK category ids. A ticket filed in one is classified high-confidence. */
+    CATEGORY_2SV: int('HESK_CATEGORY_2SV', 0),
+    CATEGORY_ACCOUNT: int('HESK_CATEGORY_ACCOUNT', 0),
+
+    /** The HESK staff user id the agent's notes are posted as (stage mode). */
+    HESK_AGENT_USER_ID: int('HESK_AGENT_USER_ID', 0),
+
+    /** Tickets processed per run, and how old a new ticket may be and still be worked. */
+    BATCH_SIZE: Math.max(1, Math.min(int('AGENT_BATCH_SIZE', 10), 50)),
+    MAX_TICKET_AGE_DAYS: int('AGENT_MAX_TICKET_AGE_DAYS', 14),
+
+    /** This tenant, as in src/config.gs. */
+    DOMAIN: get('TENANT_DOMAIN'),
+    EMAIL_DOMAIN: get('TENANT_EMAIL_DOMAIN'),
+    WING: get('TENANT_WING').toUpperCase(),
+    CAPWATCH_DATA_FOLDER_ID: get('TENANT_CAPWATCH_DATA_FOLDER_ID'),
+    TWO_SV_GROUP: get('TENANT_2SV_SETUP_GROUP'),
+
+    /** 'seniors' | 'cadets' — which CAPWATCH member types this tenant serves. */
+    POPULATION: get('TENANT_PROFILE', 'seniors').toLowerCase(),
+
+    /**
+     * One agent instance runs per tenant against the SAME HESK database. A
+     * requester who is a cadet is skipped by the seniors instance and vice versa,
+     * so a requester nobody recognises is skipped by both — unless exactly one
+     * instance is told to raise it. Set this TRUE on the seniors tenant only.
+     */
+    ESCALATES_UNMATCHED: get('AGENT_ESCALATES_UNMATCHED', 'false').toLowerCase() === 'true',
+
+    AUDIT_SPREADSHEET_ID: get('TENANT_AUTOMATION_SPREADSHEET_ID'),
+    AUDIT_SHEET_NAME: get('AGENT_AUDIT_SHEET_NAME', 'Help Desk Agent Log')
+  };
+}
+
+/**
+ * @param {string} prefix
+ * @returns {string} the prefix when it is only [A-Za-z0-9_], else throws
+ */
+function agentSafePrefix_(prefix) {
+  if (!/^[A-Za-z0-9_]*$/.test(prefix)) {
+    throw new Error('HESK_TABLE_PREFIX may contain only letters, digits and underscores.');
+  }
+  return prefix;
+}

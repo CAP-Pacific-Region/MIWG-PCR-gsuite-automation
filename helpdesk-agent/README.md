@@ -1,0 +1,109 @@
+# helpdesk-agent — HESK ticket agent (Phase 1: classify and stage)
+
+A fifth standalone Apps Script project. It watches the HESK help desk
+(`support.pcrcap.org`) for two kinds of ticket — **two-step verification trouble**
+and **email-account requests** — works out the right action, drafts the reply,
+and stages both for a human to approve.
+
+**Phase 1 changes nothing in Workspace.** Its OAuth scopes are read-only (see
+`appsscript.json`), so a bug cannot add a group member even by accident.
+
+## How a ticket flows
+
+```
+HESK new ticket → Classifier → Planner (identity gate) → dry-run: log only
+                                                       → stage:   ledger row + private staff note
+```
+
+| File | Role | I/O? |
+|---|---|---|
+| `Classifier.gs` | Label a ticket `2sv` / `new-account` / `other` | none |
+| `Planner.gs` | Identity gate + the plan and draft reply | none (deps injected) |
+| `Hesk.gs` | The only file that talks to MySQL (JDBC, bound parameters) | DB |
+| `Directory.gs` | Read-only CAPWATCH / Directory / group lookups | reads |
+| `Main.gs` | Entry points, run loop, audit | orchestrates |
+| `Config.gs` | Script Properties → config | props |
+
+### The identity gate
+
+A ticket's name and email are whatever the requester typed. The agent acts only
+when the sender's address is one CAPWATCH holds for **exactly one** member, and
+then acts on **that member's own account, found by CAPID** — never on an address
+or name quoted in the ticket body. It always refuses: admin accounts, suspended
+accounts, already-enrolled accounts (a lost device needs a person), duplicate
+accounts, non-ACTIVE members. `test/HelpdeskAgent.test.js` pins each.
+
+### Plans
+
+`skip` · `escalate` · `reply-only` · `add-2sv-group` · `create-account`.
+In Phase 1 the last two are *proposals* only. The 2SV group add relies on the
+existing nightly `TwoSvSetupGroup.gs` prune (removal on enrollment or after 7
+days), so an exemption cannot become permanent.
+
+## Setup
+
+1. **Create the script project** (signed in as the tenant's admin), then
+   `helpdesk-agent-seniors.clasp.json` with its `scriptId` and `"rootDir": "helpdesk-agent"`,
+   and add `push`/`status` scripts to `package.json` like the admin app's
+   (use `--force`; the manifest is the repo's). Deploy nothing: there is no web app.
+2. **Allow Google's IP ranges** on the HESK database host, and create a DB user:
+   ```sql
+   CREATE USER 'gas_agent'@'%' IDENTIFIED BY '...';
+   GRANT SELECT ON hesk.hesk_tickets TO 'gas_agent'@'%';
+   GRANT SELECT ON hesk.hesk_categories TO 'gas_agent'@'%';
+   GRANT INSERT ON hesk.hesk_notes TO 'gas_agent'@'%';
+   GRANT SELECT, INSERT ON hesk.hesk_agent_actions TO 'gas_agent'@'%';
+
+   CREATE TABLE hesk.hesk_agent_actions (
+     ticket_id  INT UNSIGNED NOT NULL,
+     instance   VARCHAR(16)  NOT NULL,          -- 'seniors' | 'cadets'
+     trackid    VARCHAR(13)  NOT NULL,
+     category   VARCHAR(16)  NOT NULL,
+     action     VARCHAR(24)  NOT NULL,
+     state      VARCHAR(16)  NOT NULL,          -- skipped | escalated | staged
+     plan_json  TEXT         NOT NULL,
+     created_at DATETIME     NOT NULL,
+     updated_at DATETIME     NOT NULL,
+     PRIMARY KEY (ticket_id, instance)
+   );
+   ```
+3. **Create a HESK staff user** for the agent (its id is `HESK_AGENT_USER_ID`).
+4. **Script Properties** (the `TENANT_*` ones copy from `config-tenants/<tenant>.json`):
+
+   | Property | Meaning |
+   |---|---|
+   | `HESK_DB_URL` / `HESK_DB_USER` / `HESK_DB_PASSWORD` | `jdbc:mysql://host:3306/hesk` and credentials |
+   | `HESK_TABLE_PREFIX` | default `hesk_` |
+   | `HESK_CATEGORY_2SV`, `HESK_CATEGORY_ACCOUNT` | category ids; a ticket filed there is high-confidence |
+   | `HESK_AGENT_USER_ID` | staff user the notes post as |
+   | `AGENT_MODE` | `dry-run` (default) or `stage` |
+   | `AGENT_ESCALATES_UNMATCHED` | `true` on the **seniors** instance only |
+   | `TENANT_DOMAIN`, `TENANT_EMAIL_DOMAIN`, `TENANT_WING`, `TENANT_PROFILE`, `TENANT_CAPWATCH_DATA_FOLDER_ID`, `TENANT_2SV_SETUP_GROUP` | as in `src/` |
+
+   One instance runs per tenant against the same HESK database; each skips the
+   other population's members, which is why exactly one must escalate unmatched
+   senders.
+5. Run `previewHelpdeskAgent()` from the editor (forces dry-run), read the log,
+   then set `AGENT_MODE=stage` and run `installHelpdeskAgentTrigger()`.
+
+## Before trusting it
+
+- **Verify the SQL on a staging HESK copy first.** `Hesk.gs` is written against
+  HESK's documented schema and has only been exercised against fakes
+  (`test/HelpdeskAgent.test.js`). Check `tickets.status = 0`, the `notes` columns,
+  and that `who` is the staff-user id on your version.
+- Account requests **always escalate** for now: `agentEligibleForAccount_` is a
+  deliberate refuse-everything stub until it is wired to `src/`'s real eligibility
+  gate (Level I, member type, retention).
+- With several accounts for one CAPID the planner escalates rather than ranking
+  them as `admin-webapp/` does.
+
+## Phases
+
+1. **Now:** classify, plan, stage (this scaffold).
+2. Port the eligibility gate and duplicate-account ranking; widen scopes
+   (`admin.directory.group.member`, user create) in a reviewed change; add an
+   **execute** step that runs a staged plan once a staffer approves it in HESK,
+   posts the public reply and resolves the ticket.
+3. Optionally a model-backed classifier behind the same `classifyTicket_()`
+   shape, and per-category auto-approval once the staged plans have proven right.
