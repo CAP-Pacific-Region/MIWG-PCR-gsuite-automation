@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.4.0
+ * Version: 0.5.0
  * Date: 2026-12-09
- * Changes: 0.4.0 — HESK_APPROVER_IDS.
+ * Changes: 0.5.0 — 'execute' mode; manifest scope widened to group membership.
+ *   0.4.0 — HESK_APPROVER_IDS.
  *   0.3.0 — AGENT_LIVE_TWIN_DAYS.
  *   0.2.0 — profile eligibility rules (mirrors src/config.gs).
  *   0.1.0 — scaffold: read-only classify-and-plan.
@@ -18,10 +19,11 @@
  * of ticket — two-step verification trouble and email-account requests — works
  * out what the right action is, and stages it for a human to approve.
  *
- * PHASE 1 (this scaffold) NEVER CHANGES ANYTHING IN WORKSPACE. Its OAuth scopes
- * are read-only on purpose: the Directory scopes cannot add a group member even
- * if a bug asked them to. Executing an action is Phase 2 and needs a scope
- * widening, which is a deliberate, reviewable change to appsscript.json.
+ * WHAT THIS PROJECT CAN CHANGE IN WORKSPACE, and nothing more: the membership of
+ * groups (admin.directory.group.member), and only in AGENT_MODE=execute. Its user
+ * scope is read-only, so it cannot create, edit, suspend or delete an account no
+ * matter what a bug asks of it. test/HelpdeskAgent.execute.test.js pins the
+ * manifest, so widening it is a visible, reviewable change.
  *
  * Like every other project here, tenant values are Script Properties, never
  * literals: `clasp push` overwrites source files but not properties. The TENANT_*
@@ -29,7 +31,10 @@
  */
 
 /** Modes, weakest first. Anything unrecognised falls back to the weakest. */
-const AGENT_MODES = ['dry-run', 'stage'];
+const AGENT_MODES = ['dry-run', 'stage', 'execute'];
+
+/** Modes that may write the ledger and ticket notes. dry-run writes nothing anywhere. */
+const AGENT_WRITING_MODES = ['stage', 'execute'];
 
 /**
  * @returns {Object} the agent's configuration, read fresh from Script Properties
@@ -58,8 +63,12 @@ function getAgentConfig_() {
     /**
      * 'dry-run' — read tickets, log the plan, write NOTHING anywhere (default).
      * 'stage'   — also record the plan in the ledger table and post it to the
-     *             ticket as a private staff note. Still changes nothing in
-     *             Workspace; a human approves and acts.
+     *             ticket as a private staff note; honour /approve notes. Still
+     *             changes nothing in Workspace: an approved plan waits.
+     * 'execute' — everything 'stage' does, AND carries out an approved plan that
+     *             re-checks clean (today: add to the 2SV setup group). The only
+     *             mode that changes Workspace. Setting it is the on switch; setting
+     *             it back to 'stage' is the off switch.
      */
     MODE: AGENT_MODES.indexOf(requestedMode) === -1 ? 'dry-run' : requestedMode,
 

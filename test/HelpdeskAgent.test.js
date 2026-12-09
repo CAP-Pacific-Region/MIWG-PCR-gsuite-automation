@@ -18,7 +18,7 @@ const { section, check, done } = makeChecker();
 const APP = path.join(__dirname, '..', 'helpdesk-agent');
 
 // The project's files share one global scope in Apps Script; load them the same way.
-const source = ['Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Hesk.gs', 'Main.gs']
+const source = ['Config.gs', 'Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Execute.gs', 'Hesk.gs', 'Main.gs']
   .map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
 const configSource = fs.readFileSync(path.join(APP, 'Config.gs'), 'utf8');
 

@@ -2,9 +2,10 @@
  * File: Hesk.gs
  * Description: The only file that talks to the HESK database, over JDBC.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.4.0
+ * Version: 0.5.0
  * Date: 2026-12-09
- * Changes: 0.4.0 — ledger state machine; approval and revalidation fetchers.
+ * Changes: 0.5.0 — attempts counter and attempt-error recording.
+ *   0.4.0 — ledger state machine; approval and revalidation fetchers.
  *   0.1.0 — scaffold. Written against HESK's documented schema, NOT yet
  *   run against a live instance: verify on a staging copy first (see README).
  ***********************************************/
@@ -187,7 +188,7 @@ function heskTransition_(conn, cfg, ticketId, from, to, fields) {
 /** This instance's ledger rows in one state, oldest first. */
 function heskFetchLedger_(conn, cfg, state) {
   return heskQuery_(conn,
-    'SELECT ticket_id, trackid, plan_json, created_at FROM ' + cfg.TABLE_PREFIX + 'agent_actions ' +
+    'SELECT ticket_id, trackid, plan_json, created_at, attempts, detail FROM ' + cfg.TABLE_PREFIX + 'agent_actions ' +
     'WHERE instance = ? AND state = ? ORDER BY ticket_id ASC LIMIT ?',
     [cfg.POPULATION, state, cfg.BATCH_SIZE]);
 }
@@ -214,4 +215,20 @@ function heskFetchTicket_(conn, cfg, ticketId) {
     cfg.TABLE_PREFIX + 'tickets WHERE id = ?',
     [Number(ticketId)]);
   return rows[0] || null;
+}
+
+/** Counts one execution attempt against a still-approved row, BEFORE acting on it. */
+function heskBumpAttempts_(conn, cfg, ticketId) {
+  return heskExec_(conn,
+    'UPDATE ' + cfg.TABLE_PREFIX + 'agent_actions SET attempts = attempts + 1, updated_at = NOW() ' +
+    'WHERE ticket_id = ? AND instance = ? AND state = ?',
+    [Number(ticketId), cfg.POPULATION, 'approved']) === 1;
+}
+
+/** Remembers why the last attempt failed, without leaving `approved`. */
+function heskRecordAttemptError_(conn, cfg, ticketId, detail) {
+  return heskExec_(conn,
+    'UPDATE ' + cfg.TABLE_PREFIX + 'agent_actions SET detail = ?, updated_at = NOW() ' +
+    'WHERE ticket_id = ? AND instance = ? AND state = ?',
+    [String(detail).slice(0, 255), Number(ticketId), cfg.POPULATION, 'approved']) === 1;
 }

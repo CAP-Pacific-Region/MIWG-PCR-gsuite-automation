@@ -31,6 +31,18 @@ by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a
 type is refused, and the cadet-transition Level I exemption is not applied (it needs
 cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
+### Added — `helpdesk-agent/Execute.gs` 0.5.0: execute `add-2sv-group` (`AGENT_MODE=execute`)
+
+An approved plan that re-checks clean is carried out: the member's own account is added to the
+tenant's 2SV setup group. It acts on the fresh plan, refuses any group but `TENANT_2SV_SETUP_GROUP`,
+is idempotent, reads membership back, and is bounded to 3 attempts before `failed` and a note to
+staff. `stage` mode (the default write mode) never executes, so it doubles as the off switch. The
+manifest swaps the read-only group scope for `admin.directory.group.member` — the only Directory
+write; the user scope stays read-only, so the agent cannot create, edit or delete an account.
+**The project owner must re-authorize in each editor before the trigger can run.** The reply to the
+requester is still not sent (next step). Tests: `test/HelpdeskAgent.execute.test.js`,
+mutation-checked, including a pin on the manifest's scopes.
+
 ### Added — `helpdesk-agent/Approval.gs` 0.4.0: approvals, ledger state machine, re-plan guard
 
 A staged plan is approved by a private HESK staff note, `/approve <plan id>`: only from an

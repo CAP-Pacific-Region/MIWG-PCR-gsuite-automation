@@ -3,9 +3,10 @@
  * Description: Turns a staff member's "/approve" note into an approved plan, and
  * re-checks that plan against live state before anything may act on it.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.4.0
+ * Version: 0.5.0
  * Date: 2026-12-09
- * Changes: 0.4.0 — initial version (Phase 2 steps 1-3). Executes nothing.
+ * Changes: 0.5.0 — executes approved plans in AGENT_MODE=execute (Execute.gs).
+ *   0.4.0 — initial version (Phase 2 steps 1-3).
  ***********************************************/
 
 /**
@@ -30,7 +31,9 @@
  * else makes the plan `stale` and tells staff, with nothing done. The stored plan is
  * a record of what the approver saw — never an instruction to carry out.
  *
- * Phase 2 steps 1-3 stop at "approved and still valid". Executing it is step 4.
+ * In `stage` mode the process stops at "approved and still valid". In `execute` mode
+ * an approved plan that re-checks clean is then carried out (Execute.gs), from the
+ * FRESH plan this file's revalidation returns, a bounded number of times.
  */
 
 /** The actions that wait for a human. 'escalate' and 'skip' are never staged. */
@@ -109,7 +112,8 @@ function agentFindApproval_(notes, cfg, row, plan, lookupUser) {
 /**
  * Re-plans a ticket from live state and compares it with the plan that was staged.
  *
- * @returns {{ok: boolean, detail: string}} ok only when the same plan id comes back
+ * @returns {{ok: boolean, detail: string, plan: (Object|undefined)}} ok only when the same
+ *   plan id comes back; `plan` is then the FRESH plan, which is what execution uses
  */
 function agentRevalidate_(cfg, io, ticketId, stagedPlan) {
   const t = heskFetchTicket_(io.conn, cfg, ticketId);
@@ -126,7 +130,7 @@ function agentRevalidate_(cfg, io, ticketId, stagedPlan) {
   if (now.action !== stagedPlan.action || agentPlanId_(now) !== agentPlanId_(stagedPlan)) {
     return { ok: false, detail: 'now: ' + now.action + ' (' + now.reason + ')' };
   }
-  return { ok: true, detail: '' };
+  return { ok: true, detail: '', plan: now };
 }
 
 /**
@@ -141,10 +145,11 @@ function agentRevalidate_(cfg, io, ticketId, stagedPlan) {
  *
  * @param {Object} cfg
  * @param {{conn: Object, deps: Object}} io
- * @returns {{approved: number, stale: number, waiting: number, ignored: number, errors: number}}
+ * @returns {{approved: number, stale: number, waiting: number, executed: number, failed: number,
+ *   ignored: number, errors: number}}
  */
 function processApprovals_(cfg, io) {
-  const summary = { approved: 0, stale: 0, waiting: 0, ignored: 0, errors: 0 };
+  const summary = { approved: 0, stale: 0, waiting: 0, executed: 0, failed: 0, ignored: 0, errors: 0 };
   if (cfg.MODE === 'dry-run') return summary;
 
   const goStale = function (row, from, detail) {
@@ -183,22 +188,74 @@ function processApprovals_(cfg, io) {
 
       heskPostNote_(io.conn, cfg, row.ticket_id,
         '[Help desk agent] Approval from ' + (a.approverName || 'staff user ' + a.approverId) +
-        ' accepted and the plan re-checked against live state. Execution is not enabled yet, ' +
-        'so nothing has been done.');
+        ' accepted and the plan re-checked against live state. ' +
+        (cfg.MODE === 'execute' && AGENT_EXECUTABLE_ACTIONS.indexOf(plan.action) !== -1
+          ? 'Carrying it out now.'
+          : 'Nothing has been done: this plan is not carried out automatically' +
+            (cfg.MODE === 'execute' ? ' yet.' : ' (the agent is not in execute mode).')));
     } catch (err) {
       summary.errors++;
       console.error('Approval handling failed for ' + row.trackid + ': ' + err.message);
     }
   });
 
+  const goFailed = function (row, detail) {
+    if (heskTransition_(io.conn, cfg, row.ticket_id, 'approved', 'failed', { detail: detail })) {
+      summary.failed++;
+      heskPostNote_(io.conn, cfg, row.ticket_id,
+        '[Help desk agent] Could not carry out the approved plan after ' + AGENT_MAX_ATTEMPTS +
+        ' attempts. Last error: ' + detail + '. A person needs to look at this ticket.');
+    }
+  };
+
   heskFetchLedger_(io.conn, cfg, 'approved').forEach(function (row) {
     try {
       let plan;
       try { plan = JSON.parse(row.plan_json); } catch (e) { plan = null; }
       if (!plan) { goStale(row, 'approved', 'unreadable-plan'); return; }
+
+      // Re-checked EVERY pass, and again here immediately before acting: the window
+      // between the approval pass and this one can be minutes.
       const check = agentRevalidate_(cfg, io, row.ticket_id, plan);
-      if (check.ok) summary.waiting++;
-      else goStale(row, 'approved', check.detail);
+      if (!check.ok) { goStale(row, 'approved', check.detail); return; }
+
+      if (cfg.MODE !== 'execute' || AGENT_EXECUTABLE_ACTIONS.indexOf(plan.action) === -1) {
+        summary.waiting++;
+        return;
+      }
+
+      // Bounded retries. The attempt is counted BEFORE acting, so a run that dies
+      // mid-action still costs one; a transient Directory error is retried on the
+      // next pass, and a persistent one ends in `failed` with a human told.
+      if (Number(row.attempts || 0) >= AGENT_MAX_ATTEMPTS) {
+        goFailed(row, row.detail || 'unknown error');
+        return;
+      }
+      if (!heskBumpAttempts_(io.conn, cfg, row.ticket_id)) return;
+
+      let outcome;
+      try {
+        outcome = agentExecutePlan_(cfg, io, check.plan);
+      } catch (err) {
+        summary.errors++;
+        heskRecordAttemptError_(io.conn, cfg, row.ticket_id, err.message);
+        console.error('Executing ' + row.trackid + ' failed (attempt ' +
+          (Number(row.attempts || 0) + 1) + '): ' + err.message);
+        return;
+      }
+
+      // The claim on the outcome: only the call that moves the row reports it, so
+      // the staff note is posted exactly once.
+      if (heskTransition_(io.conn, cfg, row.ticket_id, 'approved', 'executed', { detail: outcome })) {
+        summary.executed++;
+        heskPostNote_(io.conn, cfg, row.ticket_id,
+          '[Help desk agent] ' + (outcome === 'already'
+            ? check.plan.account + ' was already in ' + check.plan.group + '; nothing to change.'
+            : 'Added ' + check.plan.account + ' to ' + check.plan.group + '.') +
+          ' The nightly job removes them when they enroll or after 7 days. ' +
+          'The reply to the requester has NOT been sent (replies are not enabled yet): ' +
+          'send the draft reply from the staged note above.');
+      }
     } catch (err) {
       summary.errors++;
       console.error('Revalidation failed for ' + row.trackid + ': ' + err.message);

@@ -1,12 +1,14 @@
-# helpdesk-agent — HESK ticket agent (classify, stage, approve)
+# helpdesk-agent — HESK ticket agent (classify, stage, approve, execute)
 
 A fifth standalone Apps Script project. It watches the HESK help desk
 (`support.pcrcap.org`) for two kinds of ticket — **two-step verification trouble**
 and **email-account requests** — works out the right action, drafts the reply,
 and stages both for a human to approve.
 
-**Nothing here changes Workspace yet.** Its OAuth scopes are read-only (see
-`appsscript.json`), so a bug cannot add a group member even by accident.
+**What it can change in Workspace, and nothing more:** the membership of the tenant's 2SV setup
+group, and only in `AGENT_MODE=execute`. Its user scope is read-only, so it cannot create, edit,
+suspend or delete an account whatever a bug asks of it (`test/HelpdeskAgent.execute.test.js` pins
+the manifest, so adding a scope fails the suite).
 
 ## How a ticket flows
 
@@ -20,6 +22,7 @@ HESK new ticket → Classifier → Planner (identity gate) → dry-run: log only
 | `Classifier.gs` | Label a ticket `2sv` / `new-account` / `other` | none |
 | `Planner.gs` | Identity gate + the plan and draft reply | none (deps injected) |
 | `Ranking.gs` | Which of a member's accounts they actually use (port of `src/`'s ranking) | none |
+| `Execute.gs` | Carries out an approved plan (`add-2sv-group` only) — the only file that changes Workspace | writes |
 | `Approval.gs` | Staff `/approve` note → approved plan, re-checked against live state before anything may act | none (reads/writes ledger + notes) |
 | `Eligibility.gs` | Would the nightly run create this member an account here? (port of `src/`'s gate) | none |
 | `Hesk.gs` | The only file that talks to MySQL (JDBC, bound parameters) | DB |
@@ -69,6 +72,7 @@ days), so an exemption cannot become permanent.
      plan_json  TEXT         NOT NULL,
      created_at DATETIME     NOT NULL,
      updated_at DATETIME     NOT NULL,
+     attempts   TINYINT UNSIGNED NOT NULL DEFAULT 0,  -- execution attempts so far
      approved_by      INT UNSIGNED NULL,       -- HESK staff id who approved
      approval_note_id INT UNSIGNED NULL,
      approved_at      DATETIME     NULL,
@@ -85,7 +89,7 @@ days), so an exemption cannot become permanent.
    | `HESK_TABLE_PREFIX` | default `hesk_` |
    | `HESK_CATEGORY_2SV`, `HESK_CATEGORY_ACCOUNT` | category ids; a ticket filed there is high-confidence |
    | `HESK_AGENT_USER_ID` | staff user the notes post as |
-   | `AGENT_MODE` | `dry-run` (default) or `stage` |
+   | `AGENT_MODE` | `dry-run` (default, writes nothing) · `stage` (ledger + notes, approvals honoured, nothing executed) · `execute` (also carries out approved plans) |
    | `AGENT_ESCALATES_UNMATCHED` | `true` on the **seniors** instance only |
    | `HESK_APPROVER_IDS` | optional, comma-separated HESK staff ids allowed to approve; blank = any active staff user except the agent |
    | `AGENT_LIVE_TWIN_DAYS` | default `30`: a second active account used this recently blocks the pick |
@@ -114,8 +118,26 @@ plan goes `stale`, staff are told in a note, and nothing is done. The plan id co
 done, to whom* (action, CAPID, account, group), not the draft wording, so editing a reply does not
 invalidate an approval. Approval handling only runs in `stage` mode.
 
-**Executing an approved plan is not built yet** (Phase 2 step 4). Today an approved, still-valid
-plan simply waits; the agent says so in a note.
+## Executing
+
+In `execute` mode an approved plan that re-checks clean is carried out. **Today that is one
+action: add the member's own account to this tenant's 2SV setup group.** Details that matter:
+
+- It acts on the **fresh** plan from the re-check, never the stored one, and the group must equal
+  `TENANT_2SV_SETUP_GROUP` — no other group's membership can change.
+- **Idempotent and verified:** an address already in the group counts as done, and membership is
+  read back afterwards; an add that can't be confirmed is an error, not a success.
+- **Bounded retries:** each attempt is counted *before* it runs; after `3` failed attempts the plan
+  goes `failed` and staff are told. It is never retried forever.
+- The nightly `TwoSvSetupGroup.gs` prune still removes the member on enrollment or after 7 days.
+- **The reply to the requester is not sent yet** (Phase 2 step 5). The staff note says so: send the
+  draft from the staged note by hand until then.
+- `stage` is the off switch: setting `AGENT_MODE` back to `stage` stops all execution at once.
+
+**Enabling it:** the manifest's scope changed (`admin.directory.group.member` replaces the
+read-only one), so the project owner must **re-authorize in the editor** — run any function once —
+before the trigger can run, on each of the seniors and cadets projects. Run in `stage` for a while
+first and watch approvals work before setting `execute`.
 
 ## Before trusting it
 
@@ -146,7 +168,7 @@ plan simply waits; the agent says so in a note.
 
 1. **Now:** classify, plan, stage (this scaffold).
 2. ~~Port the eligibility gate~~ (0.2.0), ~~the account ranking~~ (0.3.0), ~~ledger state machine,
-   approval reader and re-plan guard~~ (0.4.0) — done. Next: widen scopes
+   approval reader and re-plan guard~~ (0.4.0), ~~execute `add-2sv-group`~~ (0.5.0) — done. Next: widen scopes
    (`admin.directory.group.member`, user create) in a reviewed change; add an
    **execute** step that runs a staged plan once a staffer approves it in HESK,
    posts the public reply and resolves the ticket.

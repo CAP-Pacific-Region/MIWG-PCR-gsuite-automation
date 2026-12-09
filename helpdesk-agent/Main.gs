@@ -83,7 +83,7 @@ function runAgentOnce_(cfg, io) {
 
       io.audit(cfg, ticket, classification, plan);
 
-      if (cfg.MODE !== 'stage') return;
+      if (AGENT_WRITING_MODES.indexOf(cfg.MODE) === -1) return;
 
       const state = plan.action === 'skip' ? 'skipped'
         : plan.action === 'escalate' ? 'escalated' : 'staged';

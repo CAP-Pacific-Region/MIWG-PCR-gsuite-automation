@@ -1,11 +1,12 @@
 /***********************************************
  * File: Directory.gs
- * Description: Read-only lookups the planner needs — CAPWATCH members by email,
- * Workspace accounts by CAPID, group membership. Nothing here writes.
+ * Description: Lookups the planner needs — CAPWATCH members by email, Workspace
+ * accounts by CAPID, group membership — and agentAddToGroup_(), the only write.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.3.0
+ * Version: 0.5.0
  * Date: 2026-12-09
- * Changes: 0.3.0 — account ranking (Ranking.gs); retired twins no longer counted.
+ * Changes: 0.5.0 — addToGroup, the one write in this file.
+ *   0.3.0 — account ranking (Ranking.gs); retired twins no longer counted.
  *   0.2.0 — real eligibility gate (Eligibility.gs); members carry orgid + rank.
  *   0.1.0 — scaffold.
  ***********************************************/
@@ -120,6 +121,23 @@ function agentInGroup_(group, email) {
 }
 
 /**
+ * Adds one address to one group. Idempotent: an address already in the group is
+ * success, because a retry after a half-finished run must not report a failure for
+ * a state that is already what was wanted. Any other error is thrown to the caller.
+ *
+ * @returns {string} 'added' | 'already'
+ */
+function agentAddToGroup_(group, email) {
+  try {
+    AdminDirectory.Members.insert({ email: email, role: 'MEMBER' }, group);
+    return 'added';
+  } catch (err) {
+    if (/duplicate|already exists|Member already/i.test(String(err.message || ''))) return 'already';
+    throw err;
+  }
+}
+
+/**
  * Would the nightly run create this member an account here? See Eligibility.gs.
  * The Level I tables are read only when the gate applies, and a missing or empty
  * file THROWS (agentParseCapwatchFile_): reading it as "no Level I" would escalate
@@ -140,6 +158,7 @@ function agentRealDeps_(cfg) {
     findMembersByEmail: function (email) { return agentFindMembersByEmail_(cfg, email); },
     resolveAccount: function (member) { return agentResolveAccount_(cfg, member); },
     inGroup: agentInGroup_,
+    addToGroup: agentAddToGroup_,
     eligibleForAccount: function (member) { return agentEligibleForAccount_(cfg, member); }
   };
 }

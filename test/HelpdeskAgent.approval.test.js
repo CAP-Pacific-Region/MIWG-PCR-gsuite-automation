@@ -21,7 +21,7 @@ const { makeChecker } = require('./helpers/apps-script');
 const { section, check, done } = makeChecker();
 const APP = path.join(__dirname, '..', 'helpdesk-agent');
 
-const source = ['Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Hesk.gs', 'Main.gs']
+const source = ['Config.gs', 'Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Execute.gs', 'Hesk.gs', 'Main.gs']
   .map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
 const names = ['agentPlanId_', 'agentParseApproval_', 'agentFindApproval_', 'agentNoteText_',
   'heskTransition_', 'processApprovals_', 'heskRecordPlan_'];
@@ -37,74 +37,7 @@ const cfg = {
   APPROVER_IDS: []
 };
 
-// ---- in-memory HESK ---------------------------------------------------------
-function makeDb(seed) {
-  const db = Object.assign({ tickets: {}, notes: [], users: {}, ledger: [], writes: [] }, seed);
-  let noteId = 1000;
-
-  const rowsFor = (sql, p) => {
-    if (/FROM hesk_agent_actions/.test(sql)) {
-      return db.ledger.filter(r => r.instance === p[0] && r.state === p[1])
-        .map(r => ({ ticket_id: String(r.ticket_id), trackid: r.trackid, plan_json: r.plan_json, created_at: r.created_at }));
-    }
-    if (/FROM hesk_notes/.test(sql)) {
-      return db.notes.filter(n => n.ticket === p[0])
-        .map(n => ({ id: String(n.id), who: String(n.who), dt: n.dt, message: n.message }));
-    }
-    if (/FROM hesk_users/.test(sql)) {
-      const u = db.users[p[0]];
-      return u ? [{ id: String(u.id), name: u.name, active: u.active }] : [];
-    }
-    if (/FROM hesk_tickets WHERE id = \?/.test(sql)) {
-      const t = db.tickets[p[0]];
-      return t ? [Object.assign({}, t)] : [];
-    }
-    throw new Error('fake db: unhandled query ' + sql);
-  };
-
-  return {
-    db,
-    prepareStatement(sql) {
-      const params = [];
-      const bind = (i, v) => { params[i - 1] = v; };
-      return {
-        setInt: bind, setString: bind, close() {},
-        executeQuery() {
-          const rows = rowsFor(sql, params);
-          let i = -1;
-          const cols = rows.length ? Object.keys(rows[0]) : [];
-          return {
-            getMetaData: () => ({ getColumnCount: () => cols.length, getColumnLabel: n => cols[n - 1] }),
-            next: () => ++i < rows.length,
-            getString: n => rows[i][cols[n - 1]],
-            close() {}
-          };
-        },
-        executeUpdate() {
-          db.writes.push(sql.replace(/\s+/g, ' ').slice(0, 60));
-          const note = /INSERT INTO hesk_notes/.test(sql);
-          if (note) {
-            db.notes.push({ id: ++noteId, ticket: params[0], who: params[1], dt: '2026-12-09 12:00:00', message: params[2] });
-            return 1;
-          }
-          const m = /^UPDATE hesk_agent_actions SET (.+) WHERE ticket_id = \? AND instance = \? AND state = \?$/.exec(sql);
-          if (!m) throw new Error('fake db: unhandled update ' + sql);
-          let k = 0;
-          const set = {};
-          m[1].split(', ').forEach(a => {
-            const col = a.split(' = ')[0];
-            set[col] = /\?/.test(a) ? params[k++] : '(now)';
-          });
-          const [tid, inst, from] = [params[k], params[k + 1], params[k + 2]];
-          const row = db.ledger.find(r => r.ticket_id === tid && r.instance === inst && r.state === from);
-          if (!row) return 0;                      // the conditional UPDATE matched nothing
-          Object.assign(row, set);
-          return 1;
-        }
-      };
-    }
-  };
-}
+const { makeDb } = require('./helpers/helpdesk-fake-db');
 
 // ---- fixtures ---------------------------------------------------------------
 const senior = { capid: '100001', type: 'SENIOR', status: 'ACTIVE', firstName: 'Dana', lastName: 'Okonkwo' };
@@ -223,7 +156,7 @@ section('Approval: who may approve');
   check('the approver is recorded', [w.db.ledger[0].approved_by, w.db.ledger[0].approval_note_id], [7, 500]);
   check('the plan re-checked clean and is waiting for step 4', s.waiting, 1);
   check('the agent told staff the approval was accepted, naming them',
-    w.db.notes.some(n => n.who === AGENT && /Pat Lindqvist/.test(n.message) && /nothing has been done/.test(n.message)), true);
+    w.db.notes.some(n => n.who === AGENT && /Pat Lindqvist/.test(n.message) && /Nothing has been done/.test(n.message)), true);
 }
 
 check('no approval note -> nothing changes',
