@@ -18,8 +18,18 @@ Watches HESK for two-step-verification and email-account tickets, classifies the
 identity gate (act only on the member CAPWATCH ties to the sender's address, found by CAPID —
 never on anything named in the ticket body), and stages a proposed action plus draft reply as a
 private HESK staff note. **Read-only scopes: it changes nothing in Workspace.** Account
-requests always escalate until the eligibility gate is ported. Not yet run against a live HESK
-instance — see `helpdesk-agent/README.md`. Tests: `test/HelpdeskAgent.test.js`.
+requests are checked against the same gate the nightly run uses (see below). Not yet run against
+a live HESK instance — see `helpdesk-agent/README.md`. Tests: `test/HelpdeskAgent.test.js`.
+
+### Added — `helpdesk-agent/Eligibility.gs` 0.2.0: `src/`'s account-eligibility gate
+
+An account request is proposed only if `updateAllMembers()` would create that account: ACTIVE,
+not in a holding unit, a member type this tenant provisions, not a cadet-lite grade (cadets), and
+Level I for new seniors (MbrAchievements **or** SeniorLevel.txt, the PR #84 fix). The profile
+rules and the Level I read are pinned against `src/config.gs` and `loadLevel1CompletedCapids()`
+by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a blank member
+type is refused, and the cadet-transition Level I exemption is not applied (it needs
+cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
 ## [2026-10-12] — the backfill duplicated rows for any month but this one
 

@@ -112,6 +112,8 @@ function agentNoteText_(plan) {
   lines.push('Proposed: ' + agentActionSentence_(plan));
   lines.push('Reason: ' + plan.reason + ' (' + plan.confidence + ' confidence)');
   if (plan.capid) lines.push('Member CAPID: ' + plan.capid);
+  const hint = agentReasonHint_(plan.reason);
+  if (hint) lines.push('Note: ' + hint);
   if (plan.reply) lines.push('\nDraft reply:\n' + plan.reply);
   return lines.join('\n');
 }

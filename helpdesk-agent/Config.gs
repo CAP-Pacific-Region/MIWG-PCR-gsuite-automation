@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.1.0
+ * Version: 0.2.0
  * Date: 2026-12-09
- * Changes: 0.1.0 — scaffold: read-only classify-and-plan.
+ * Changes: 0.2.0 — profile eligibility rules (mirrors src/config.gs).
+ *   0.1.0 — scaffold: read-only classify-and-plan.
  ***********************************************/
 
 /**
@@ -43,6 +44,13 @@ function getAgentConfig_() {
   };
 
   const requestedMode = get('AGENT_MODE', 'dry-run').toLowerCase();
+  const list = function (key) {
+    return get(key).split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  };
+  // Same alias and default as src/config.gs.
+  const rawProfile = get('TENANT_PROFILE', 'seniors').toLowerCase();
+  const profile = rawProfile === 'pacific' ? 'region' : rawProfile;
+  const rules = agentProfileRules_(profile);
 
   return {
     /**
@@ -89,7 +97,20 @@ function getAgentConfig_() {
     TWO_SV_GROUP: get('TENANT_2SV_SETUP_GROUP'),
 
     /** 'seniors' | 'cadets' — which CAPWATCH member types this tenant serves. */
-    POPULATION: get('TENANT_PROFILE', 'seniors').toLowerCase(),
+    POPULATION: agentPopulationFor_(profile),
+
+    /**
+     * Who the nightly run would create an account for. Mirrors src/config.gs's
+     * TENANT_PROFILES_ per profile (pinned by test/HelpdeskAgent.eligibility.test.js);
+     * AGENT_EXCLUDED_ORG_IDS overrides the holding units, which differ per wing.
+     */
+    MEMBER_TYPES_ACTIVE: rules.MEMBER_TYPES_ACTIVE,
+    CADET_LITE: rules.CADET_LITE,
+    CADET_LITE_EXCLUDED_GRADES: AGENT_CADET_LITE_EXCLUDED_GRADES,
+    EXCLUDED_ORG_IDS: list('AGENT_EXCLUDED_ORG_IDS').length
+      ? list('AGENT_EXCLUDED_ORG_IDS') : rules.EXCLUDED_ORG_IDS,
+    REQUIRE_LEVEL_I_FOR_SENIORS: rules.REQUIRE_LEVEL_I_FOR_SENIORS,
+    PROFILE: profile,
 
     /**
      * One agent instance runs per tenant against the SAME HESK database. A
@@ -113,4 +134,50 @@ function agentSafePrefix_(prefix) {
     throw new Error('HESK_TABLE_PREFIX may contain only letters, digits and underscores.');
   }
   return prefix;
+}
+
+/** src/config.gs CADET_LITE_EXCLUDED_GRADES, verbatim. */
+const AGENT_CADET_LITE_EXCLUDED_GRADES = ['CADET', 'C/Amn', 'C/A1C', 'C/SrA'];
+
+/**
+ * The four provisioning rules per profile — copied from TENANT_PROFILES_ in
+ * src/config.gs. An unknown profile gets the seniors rules, as src/ does.
+ */
+function agentProfileRules_(profile) {
+  const seniors = {
+    MEMBER_TYPES_ACTIVE: ['', 'SENIOR', 'FIFTY YEAR', 'INDEFINITE', 'CADET SPONSOR', ''],
+    CADET_LITE: false,
+    EXCLUDED_ORG_IDS: ['1297', '368'],
+    REQUIRE_LEVEL_I_FOR_SENIORS: true
+  };
+  switch (profile) {
+    case 'cadets':
+      return {
+        MEMBER_TYPES_ACTIVE: ['', 'CADET', ''],
+        CADET_LITE: true,
+        EXCLUDED_ORG_IDS: ['1297', '368'],
+        REQUIRE_LEVEL_I_FOR_SENIORS: true
+      };
+    case 'region':
+      return {
+        MEMBER_TYPES_ACTIVE: ['', 'SENIOR', 'FIFTY YEAR', 'INDEFINITE', 'CADET', ''],
+        CADET_LITE: false,
+        EXCLUDED_ORG_IDS: ['1345'],
+        REQUIRE_LEVEL_I_FOR_SENIORS: false
+      };
+    case 'composite':
+      return {
+        MEMBER_TYPES_ACTIVE: ['', 'SENIOR', 'FIFTY YEAR', 'INDEFINITE', 'CADET SPONSOR', 'CADET', ''],
+        CADET_LITE: false,
+        EXCLUDED_ORG_IDS: ['117'],
+        REQUIRE_LEVEL_I_FOR_SENIORS: false
+      };
+    default:
+      return seniors;
+  }
+}
+
+/** Which CAPWATCH population an instance of this profile serves, for ticket routing. */
+function agentPopulationFor_(profile) {
+  return profile === 'cadets' ? 'cadets' : 'seniors';
 }

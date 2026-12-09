@@ -19,6 +19,7 @@ HESK new ticket → Classifier → Planner (identity gate) → dry-run: log only
 |---|---|---|
 | `Classifier.gs` | Label a ticket `2sv` / `new-account` / `other` | none |
 | `Planner.gs` | Identity gate + the plan and draft reply | none (deps injected) |
+| `Eligibility.gs` | Would the nightly run create this member an account here? (port of `src/`'s gate) | none |
 | `Hesk.gs` | The only file that talks to MySQL (JDBC, bound parameters) | DB |
 | `Directory.gs` | Read-only CAPWATCH / Directory / group lookups | reads |
 | `Main.gs` | Entry points, run loop, audit | orchestrates |
@@ -79,6 +80,7 @@ days), so an exemption cannot become permanent.
    | `HESK_AGENT_USER_ID` | staff user the notes post as |
    | `AGENT_MODE` | `dry-run` (default) or `stage` |
    | `AGENT_ESCALATES_UNMATCHED` | `true` on the **seniors** instance only |
+   | `AGENT_EXCLUDED_ORG_IDS` | optional: holding-unit org ids, overriding the profile's (they differ per wing) |
    | `TENANT_DOMAIN`, `TENANT_EMAIL_DOMAIN`, `TENANT_WING`, `TENANT_PROFILE`, `TENANT_CAPWATCH_DATA_FOLDER_ID`, `TENANT_2SV_SETUP_GROUP` | as in `src/` |
 
    One instance runs per tenant against the same HESK database; each skips the
@@ -93,16 +95,24 @@ days), so an exemption cannot become permanent.
   HESK's documented schema and has only been exercised against fakes
   (`test/HelpdeskAgent.test.js`). Check `tickets.status = 0`, the `notes` columns,
   and that `who` is the staff-user id on your version.
-- Account requests **always escalate** for now: `agentEligibleForAccount_` is a
-  deliberate refuse-everything stub until it is wired to `src/`'s real eligibility
-  gate (Level I, member type, retention).
+- **Account eligibility is `src/`'s gate**, ported in `Eligibility.gs`: ACTIVE status, not in a
+  holding unit, member type provisioned on this tenant, cadet-lite grades excluded (cadets),
+  and Level I for new seniors (MbrAchievements AchvID 96 *or* a `SeniorLevel.txt` LV1 row).
+  `test/HelpdeskAgent.eligibility.test.js` runs `src/config.gs` and
+  `loadLevel1CompletedCapids()` against the agent's copies so drift fails the suite. Two
+  deliberate differences: a **blank member type is refused** (src's list has `''` sentinels that
+  would accept it), and the **cadet-transition Level I exemption is not applied** — it needs
+  cross-tenant credentials this project doesn't hold — so a transitioning ex-cadet escalates
+  with a note telling staff to check for a cadet-tenant account.
+- A missing `MbrAchievements.txt` / `SeniorLevel.txt` **stops the ticket** (it retries next run)
+  rather than reading as "no Level I".
 - With several accounts for one CAPID the planner escalates rather than ranking
   them as `admin-webapp/` does.
 
 ## Phases
 
 1. **Now:** classify, plan, stage (this scaffold).
-2. Port the eligibility gate and duplicate-account ranking; widen scopes
+2. ~~Port the eligibility gate~~ (done, 0.2.0). Port the duplicate-account ranking; widen scopes
    (`admin.directory.group.member`, user create) in a reviewed change; add an
    **execute** step that runs a staged plan once a staffer approves it in HESK,
    posts the public reply and resolves the ticket.

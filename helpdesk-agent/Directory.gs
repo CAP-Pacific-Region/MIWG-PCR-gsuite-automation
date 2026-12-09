@@ -3,9 +3,10 @@
  * Description: Read-only lookups the planner needs — CAPWATCH members by email,
  * Workspace accounts by CAPID, group membership. Nothing here writes.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.1.0
+ * Version: 0.2.0
  * Date: 2026-12-09
- * Changes: 0.1.0 — scaffold.
+ * Changes: 0.2.0 — real eligibility gate (Eligibility.gs); members carry orgid + rank.
+ *   0.1.0 — scaffold.
  ***********************************************/
 
 /**
@@ -17,13 +18,14 @@
  *     the planner escalates. admin-webapp ranks duplicate twins on lastLogin;
  *     porting that is a Phase 2 task, and a wrong guess here would park the dead
  *     twin in the 2SV group while the live one stays locked out.
- *   - account eligibility is NOT implemented, and refuses. Wiring it to src/'s
- *     real gate (Level I, membership type, retention rules) is Phase 2; until
- *     then every account request escalates to a human.
+ *   - eligibility is src/'s own gate, ported in Eligibility.gs — except the
+ *     cadet-transition Level I exemption, which needs cross-tenant credentials
+ *     and so fails closed (escalates with a hint).
  *
  * CAPWATCH columns used (same indexes as admin-webapp/MemberRecord.gs):
  *   MbrContact: [0] CAPID [1] type [2] priority [3] value
- *   Member:     [0] CAPID [2] last [3] first [21] type [24] status
+ *   Member:     [0] CAPID [2] last [3] first [11] orgid [14] rank [21] type [24] status
+ *   MbrAchievements: [0] CAPID [1] AchvID [2] status     SeniorLevel: [0] CAPID [1] level
  */
 
 const AGENT_CAPID_RE = /^\d{5,7}$/;
@@ -69,6 +71,8 @@ function agentFindMembersByEmail_(cfg, email) {
       capid: capid,
       lastName: String(row[2] || '').trim(),
       firstName: String(row[3] || '').trim(),
+      orgid: String(row[11] || '').trim(),
+      rank: String(row[14] || '').trim(),
       type: String(row[21] || '').trim(),
       status: String(row[24] || '').trim()
     });
@@ -113,9 +117,19 @@ function agentInGroup_(group, email) {
   return !!(r && r.isMember === true);
 }
 
-/** Refuses everything until wired to src/'s eligibility gate. See the header. */
-function agentEligibleForAccount_(member) {
-  return { eligible: false, reason: 'eligibility-check-not-implemented' };
+/**
+ * Would the nightly run create this member an account here? See Eligibility.gs.
+ * The Level I tables are read only when the gate applies, and a missing or empty
+ * file THROWS (agentParseCapwatchFile_): reading it as "no Level I" would escalate
+ * every senior as ineligible, which is the exact under-count PR #84 fixed in src/.
+ */
+function agentEligibleForAccount_(cfg, member) {
+  return accountEligibility_(member, cfg, function () {
+    return agentHasLevelI_(
+      member.capid,
+      agentParseCapwatchFile_(cfg, 'MbrAchievements'),
+      agentParseCapwatchFile_(cfg, 'SeniorLevel'));
+  });
 }
 
 /** The deps object the planner takes, wired to the real services. */
@@ -124,6 +138,6 @@ function agentRealDeps_(cfg) {
     findMembersByEmail: function (email) { return agentFindMembersByEmail_(cfg, email); },
     resolveAccount: agentResolveAccount_,
     inGroup: agentInGroup_,
-    eligibleForAccount: agentEligibleForAccount_
+    eligibleForAccount: function (member) { return agentEligibleForAccount_(cfg, member); }
   };
 }
