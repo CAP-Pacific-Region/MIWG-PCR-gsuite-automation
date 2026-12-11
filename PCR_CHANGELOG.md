@@ -31,6 +31,21 @@ by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a
 type is refused, and the cadet-transition Level I exemption is not applied (it needs
 cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
+### Added — `helpdesk-agent/Reply.gs` 0.6.0: the reply path (Phase 2 step 5)
+
+After a plan is executed the agent mails the requester itself (HESK's PHP mailer does not fire for
+direct database writes), records the reply on the ticket and resolves it. One recipient: the
+ticket's sender, and only if that is still the address the plan was made for. The text is the plan's
+code-built draft, never ticket text; the subject is forced to one line and carries the tracking id.
+Send, then record (a `replies` row + ticket status in one transaction), then ledger → `replied`, so
+a send that couldn't be recorded is recorded on retry without a second email; 3 counted attempts,
+then `reply-failed` and a staff note. `reply-only` plans (member already enrolled) are now executable
+as a no-op so they are answered too. Manifest adds `script.send_mail` (`MailApp`, not full Gmail);
+**the owner must re-authorize in each editor**; the DB user needs INSERT on `replies` and a
+column-limited UPDATE on `tickets` (README). New ledger column `reply_attempts` and states
+`replied`/`reply-failed`. Tests: `test/HelpdeskAgent.reply.test.js`, mutation-checked (12/12, one
+equivalent), including real transaction rollback in the fake DB.
+
 ### Added — `helpdesk-agent/Execute.gs` 0.5.0: execute `add-2sv-group` (`AGENT_MODE=execute`)
 
 An approved plan that re-checks clean is carried out: the member's own account is added to the

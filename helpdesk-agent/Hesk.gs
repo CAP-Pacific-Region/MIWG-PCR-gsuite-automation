@@ -2,9 +2,10 @@
  * File: Hesk.gs
  * Description: The only file that talks to the HESK database, over JDBC.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.5.0
- * Date: 2026-12-09
- * Changes: 0.5.0 — attempts counter and attempt-error recording.
+ * Version: 0.6.0
+ * Date: 2026-12-11
+ * Changes: 0.6.0 — reply states, reply attempts, transactional reply + resolve.
+ *   0.5.0 — attempts counter and attempt-error recording.
  *   0.4.0 — ledger state machine; approval and revalidation fetchers.
  *   0.1.0 — scaffold. Written against HESK's documented schema, NOT yet
  *   run against a live instance: verify on a staging copy first (see README).
@@ -20,6 +21,7 @@
  *   tickets  id, trackid, name, email, category, subject, message, dt, status
  *            status 0 = New
  *   notes    id, ticket, who, dt, message   (private staff notes)
+ *   replies  id, replyto, name, message, dt, staffid   (what the requester is shown)
  *   users    id, name, active               (HESK staff; active = '1')
  * Plus the agent's own ledger, created by the SQL in README.md:
  *   agent_actions  PK (ticket_id, instance)
@@ -133,7 +135,8 @@ function heskPostNote_(conn, cfg, ticketId, text) {
 // ---------------------------------------------------------------------------
 // LEDGER STATE MACHINE
 //
-//   staged ──approved──▶ executed
+//   staged ──approved──▶ executed ──▶ replied
+//      │          │          └────▶ reply-failed
 //      │          └────▶ failed
 //      └──▶ stale ◀─────┘          (approved can also go stale)
 //   skipped, escalated: terminal on arrival (a human, or nobody, owns them)
@@ -146,7 +149,8 @@ function heskPostNote_(conn, cfg, ticketId, text) {
 
 const HESK_TRANSITIONS = {
   staged: ['approved', 'stale'],
-  approved: ['executed', 'failed', 'stale']
+  approved: ['executed', 'failed', 'stale'],
+  executed: ['replied', 'reply-failed']
 };
 
 /**
@@ -188,7 +192,7 @@ function heskTransition_(conn, cfg, ticketId, from, to, fields) {
 /** This instance's ledger rows in one state, oldest first. */
 function heskFetchLedger_(conn, cfg, state) {
   return heskQuery_(conn,
-    'SELECT ticket_id, trackid, plan_json, created_at, attempts, detail FROM ' + cfg.TABLE_PREFIX + 'agent_actions ' +
+    'SELECT ticket_id, trackid, plan_json, created_at, attempts, reply_attempts, detail FROM ' + cfg.TABLE_PREFIX + 'agent_actions ' +
     'WHERE instance = ? AND state = ? ORDER BY ticket_id ASC LIMIT ?',
     [cfg.POPULATION, state, cfg.BATCH_SIZE]);
 }
@@ -231,4 +235,69 @@ function heskRecordAttemptError_(conn, cfg, ticketId, detail) {
     'UPDATE ' + cfg.TABLE_PREFIX + 'agent_actions SET detail = ?, updated_at = NOW() ' +
     'WHERE ticket_id = ? AND instance = ? AND state = ?',
     [String(detail).slice(0, 255), Number(ticketId), cfg.POPULATION, 'approved']) === 1;
+}
+
+// ---------------------------------------------------------------------------
+// THE REPLY PATH
+//
+// HESK's own mailer is PHP, so a row written here sends the requester NOTHING. The
+// agent mails the requester itself (Reply.gs) and then records what was sent so the
+// ticket shows it. The order is deliberate: SEND first, RECORD second. A crash in
+// between can mean the requester gets a second copy of a harmless message; the
+// reverse order could mean a ticket that reads "answered" when nobody was ever told.
+// ---------------------------------------------------------------------------
+
+/** Counts one reply attempt against a still-`executed` row, BEFORE sending. */
+function heskBumpReplyAttempts_(conn, cfg, ticketId) {
+  return heskExec_(conn,
+    'UPDATE ' + cfg.TABLE_PREFIX + 'agent_actions SET reply_attempts = reply_attempts + 1, updated_at = NOW() ' +
+    'WHERE ticket_id = ? AND instance = ? AND state = ?',
+    [Number(ticketId), cfg.POPULATION, 'executed']) === 1;
+}
+
+/** Remembers where the reply got to ('sent', or an error) without leaving `executed`. */
+function heskRecordReplyDetail_(conn, cfg, ticketId, detail) {
+  return heskExec_(conn,
+    'UPDATE ' + cfg.TABLE_PREFIX + 'agent_actions SET detail = ?, updated_at = NOW() ' +
+    'WHERE ticket_id = ? AND instance = ? AND state = ?',
+    [String(detail).slice(0, 255), Number(ticketId), cfg.POPULATION, 'executed']) === 1;
+}
+
+/** Has the agent already written a reply on this ticket? (The duplicate-send guard.) */
+function heskHasAgentReply_(conn, cfg, ticketId) {
+  return heskQuery_(conn,
+    'SELECT id FROM ' + cfg.TABLE_PREFIX + 'replies WHERE replyto = ? AND staffid = ? LIMIT 1',
+    [Number(ticketId), cfg.HESK_AGENT_USER_ID]).length > 0;
+}
+
+/**
+ * Records a sent reply on the ticket and moves it to the configured status, in ONE
+ * transaction: a ticket must never read "resolved" without the reply it was resolved
+ * with, or the other way round.
+ *
+ * Column names follow HESK 3.x. VERIFY against your version on staging — in
+ * particular `replies.message_html` (newer HESK) and `tickets.closedat/closedby`.
+ */
+function heskRecordReply_(conn, cfg, ticketId, text) {
+  const p = cfg.TABLE_PREFIX;
+  const resolved = cfg.REPLY_STATUS === 3;
+  conn.setAutoCommit(false);
+  try {
+    heskExec_(conn,
+      'INSERT INTO ' + p + 'replies (replyto, name, message, dt, staffid) VALUES (?, ?, ?, NOW(), ?)',
+      [Number(ticketId), cfg.REPLY_NAME, heskEscape_(text), cfg.HESK_AGENT_USER_ID]);
+    heskExec_(conn,
+      'UPDATE ' + p + 'tickets SET status = ?, lastchange = NOW(), lastreplier = ?, replierid = ?, ' +
+      'staffreplies = staffreplies + 1' + (resolved ? ', closedat = NOW(), closedby = ?' : '') +
+      ' WHERE id = ?',
+      [cfg.REPLY_STATUS, '1', cfg.HESK_AGENT_USER_ID]
+        .concat(resolved ? [cfg.HESK_AGENT_USER_ID] : [])
+        .concat([Number(ticketId)]));
+    conn.commit();
+  } catch (err) {
+    conn.rollback();
+    throw err;
+  } finally {
+    conn.setAutoCommit(true);
+  }
 }

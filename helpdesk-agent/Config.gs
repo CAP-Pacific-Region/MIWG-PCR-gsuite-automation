@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.5.0
- * Date: 2026-12-09
- * Changes: 0.5.0 — 'execute' mode; manifest scope widened to group membership.
+ * Version: 0.6.0
+ * Date: 2026-12-11
+ * Changes: 0.6.0 — reply settings.
+ *   0.5.0 — 'execute' mode; manifest scope widened to group membership.
  *   0.4.0 — HESK_APPROVER_IDS.
  *   0.3.0 — AGENT_LIVE_TWIN_DAYS.
  *   0.2.0 — profile eligibility rules (mirrors src/config.gs).
@@ -99,6 +100,21 @@ function getAgentConfig_() {
      * people; it can only narrow, never widen.
      */
     APPROVER_IDS: list('HESK_APPROVER_IDS').map(Number).filter(function (n) { return n > 0; }),
+
+    /**
+     * THE REPLY. The agent mails the requester itself (HESK's mailer does not fire for
+     * direct database writes). It sends as the script owner (the tenant's automation@
+     * account) through MailApp, so no broad mail scope is needed; REPLY_TO points
+     * answers at the help desk so they land where staff will see them.
+     */
+    REPLY_NAME: get('AGENT_REPLY_NAME', 'IT Help Desk'),
+    REPLY_TO: get('AGENT_REPLY_TO'),
+    /** {trackid} and {subject} are filled in. HESK threads on the tracking id. */
+    SUBJECT_FORMAT: get('AGENT_SUBJECT_FORMAT', '[#{trackid}] Re: {subject}'),
+    /** e.g. https://support.example.org — adds a ticket link to the email. Optional. */
+    HESK_URL: get('HESK_URL').replace(/\/+$/, ''),
+    /** The status a ticket takes after the reply: 3 = Resolved (default), 2 = Replied. */
+    REPLY_STATUS: int('HESK_REPLY_STATUS', 3) === 2 ? 2 : 3,
 
     /** The HESK staff user id the agent's notes are posted as (stage mode). */
     HESK_AGENT_USER_ID: int('HESK_AGENT_USER_ID', 0),

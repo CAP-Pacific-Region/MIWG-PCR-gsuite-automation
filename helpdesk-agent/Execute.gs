@@ -3,9 +3,10 @@
  * Description: Carries out an approved, re-validated plan. The only file that
  * changes anything in Workspace.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.5.0
- * Date: 2026-12-09
- * Changes: 0.5.0 — initial version (Phase 2 step 4): add-2sv-group only.
+ * Version: 0.6.0
+ * Date: 2026-12-11
+ * Changes: 0.6.0 — reply-only is executable (a no-op; the reply is the whole answer).
+ *   0.5.0 — initial version (Phase 2 step 4): add-2sv-group only.
  ***********************************************/
 
 /**
@@ -29,7 +30,7 @@
  * afterwards, and an add that cannot be confirmed is an error, not a success.
  */
 
-const AGENT_EXECUTABLE_ACTIONS = ['add-2sv-group'];
+const AGENT_EXECUTABLE_ACTIONS = ['add-2sv-group', 'reply-only'];
 
 /** After this many failed attempts a plan goes `failed` and a human is told. */
 const AGENT_MAX_ATTEMPTS = 3;
@@ -38,13 +39,17 @@ const AGENT_MAX_ATTEMPTS = 3;
  * @param {Object} cfg
  * @param {{deps: Object}} io
  * @param {Object} plan - the FRESH plan from agentRevalidate_()
- * @returns {string} 'added' | 'already'
+ * @returns {string} 'added' | 'already' | 'no-change'
  * @throws on anything that means the add did not provably happen
  */
 function agentExecutePlan_(cfg, io, plan) {
   if (AGENT_EXECUTABLE_ACTIONS.indexOf(plan.action) === -1) {
     throw new Error('Action is not executable: ' + plan.action);
   }
+
+  // Nothing to change in Workspace: the member is already where they need to be, and
+  // the reply (Reply.gs) is the whole answer.
+  if (plan.action === 'reply-only') return 'no-change';
 
   const group = String(plan.group || '').trim().toLowerCase();
   if (!cfg.TWO_SV_GROUP || group !== String(cfg.TWO_SV_GROUP).trim().toLowerCase()) {

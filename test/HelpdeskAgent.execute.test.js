@@ -20,7 +20,7 @@ const { makeDb } = require('./helpers/helpdesk-fake-db');
 const { section, check, done } = makeChecker();
 const APP = path.join(__dirname, '..', 'helpdesk-agent');
 
-const source = ['Config.gs', 'Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Execute.gs', 'Hesk.gs', 'Main.gs']
+const source = ['Config.gs', 'Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Execute.gs', 'Reply.gs', 'Hesk.gs', 'Main.gs']
   .map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
 const names = ['agentPlanId_', 'processApprovals_', 'agentExecutePlan_', 'AGENT_WRITING_MODES',
   'AGENT_EXECUTABLE_ACTIONS', 'AGENT_MAX_ATTEMPTS'];
@@ -103,8 +103,8 @@ section('Execute mode: an approved plan that re-checks clean is carried out');
     [row(w).state, row(w).approved_by, row(w).detail], ['executed', 7, 'added']);
   const done_ = agentNotes(w).filter(m => /Added /.test(m));
   check('staff told exactly once what was done', done_.length, 1);
-  check('...and that the requester reply has NOT been sent',
-    /NOT been sent/.test(done_[0]) && done_[0].indexOf(ACCOUNT) !== -1, true);
+  check('...and that the requester reply follows',
+    /reply to the requester follows/.test(done_[0]) && done_[0].indexOf(ACCOUNT) !== -1, true);
 
   const again = run(w, g);
   check('a later pass does nothing more: no second write, no second note',
@@ -139,13 +139,15 @@ section('Nothing executes outside execute mode');
 }
 check('only stage and execute may write the ledger',
   mod.AGENT_WRITING_MODES, ['stage', 'execute']);
-check('only add-2sv-group is executable', mod.AGENT_EXECUTABLE_ACTIONS, ['add-2sv-group']);
+check('only these two are executable', mod.AGENT_EXECUTABLE_ACTIONS, ['add-2sv-group', 'reply-only']);
 
 {
-  const w = world({ plan: plan({ action: 'reply-only', reason: 'already-in-2sv-group' }) });
-  const g = google({ alreadyIn: true });
+  const w = world({ plan: plan({ action: 'create-account', reason: 'eligible-no-account', group: '', account: '' }) });
+  w.db.tickets[11].category = '6';   // an account request, so revalidation also plans create-account
+  const g = google();
+  g.deps.resolveAccount = () => ({ accounts: [], chosen: null, others: [] });
   const s = run(w, g);
-  check('an approved plan that is not executable waits instead (reply-only)',
+  check('an approved plan that is not executable waits instead (create-account)',
     [row(w).state, g.calls.length, s.waiting], ['approved', 0, 1]);
 }
 
@@ -240,6 +242,7 @@ section('The manifest cannot quietly gain a scope');
     'https://www.googleapis.com/auth/drive.readonly',
     'https://www.googleapis.com/auth/script.external_request',
     'https://www.googleapis.com/auth/script.scriptapp',
+    'https://www.googleapis.com/auth/script.send_mail',
     'https://www.googleapis.com/auth/spreadsheets'
   ];
   // A literal true/false chosen by a condition, so nothing derived from the manifest

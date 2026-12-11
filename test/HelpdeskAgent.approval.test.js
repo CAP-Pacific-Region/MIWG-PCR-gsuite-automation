@@ -21,7 +21,7 @@ const { makeChecker } = require('./helpers/apps-script');
 const { section, check, done } = makeChecker();
 const APP = path.join(__dirname, '..', 'helpdesk-agent');
 
-const source = ['Config.gs', 'Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Execute.gs', 'Hesk.gs', 'Main.gs']
+const source = ['Config.gs', 'Classifier.gs', 'Planner.gs', 'Eligibility.gs', 'Approval.gs', 'Execute.gs', 'Reply.gs', 'Hesk.gs', 'Main.gs']
   .map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
 const names = ['agentPlanId_', 'agentParseApproval_', 'agentFindApproval_', 'agentNoteText_',
   'heskTransition_', 'processApprovals_', 'heskRecordPlan_'];

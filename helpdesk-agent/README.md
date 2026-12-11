@@ -63,6 +63,10 @@ days), so an exemption cannot become permanent.
    GRANT SELECT ON hesk.hesk_categories TO 'gas_agent'@'%';
    GRANT SELECT ON hesk.hesk_users TO 'gas_agent'@'%';
    GRANT SELECT, INSERT ON hesk.hesk_notes TO 'gas_agent'@'%';
+   -- the reply path (execute mode): record the reply, resolve the ticket
+   GRANT SELECT, INSERT ON hesk.hesk_replies TO 'gas_agent'@'%';
+   GRANT UPDATE (status, lastchange, lastreplier, replierid, staffreplies, closedat, closedby)
+     ON hesk.hesk_tickets TO 'gas_agent'@'%';   -- columns only: no other ticket field is writable
    GRANT SELECT, INSERT, UPDATE ON hesk.hesk_agent_actions TO 'gas_agent'@'%';
 
    CREATE TABLE hesk.hesk_agent_actions (
@@ -71,11 +75,12 @@ days), so an exemption cannot become permanent.
      trackid    VARCHAR(13)  NOT NULL,
      category   VARCHAR(16)  NOT NULL,
      action     VARCHAR(24)  NOT NULL,
-     state      VARCHAR(16)  NOT NULL,          -- skipped | escalated | staged | approved | executed | failed | stale
+     state      VARCHAR(16)  NOT NULL,          -- skipped | escalated | staged | approved | executed | replied | reply-failed | failed | stale
      plan_json  TEXT         NOT NULL,
      created_at DATETIME     NOT NULL,
      updated_at DATETIME     NOT NULL,
      attempts   TINYINT UNSIGNED NOT NULL DEFAULT 0,  -- execution attempts so far
+     reply_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,  -- reply attempts so far
      approved_by      INT UNSIGNED NULL,       -- HESK staff id who approved
      approval_note_id INT UNSIGNED NULL,
      approved_at      DATETIME     NULL,
@@ -83,6 +88,8 @@ days), so an exemption cannot become permanent.
      PRIMARY KEY (ticket_id, instance)
    );
    ```
+   Already created the table before 0.6.0? `ALTER TABLE hesk.hesk_agent_actions ADD COLUMN
+   reply_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER attempts;`
 3. **Create a HESK staff user** for the agent (its id is `HESK_AGENT_USER_ID`).
 4. **Script Properties** (the `TENANT_*` ones copy from `config-tenants/<tenant>.json`):
 
@@ -91,7 +98,12 @@ days), so an exemption cannot become permanent.
    | `HESK_DB_URL` / `HESK_DB_USER` / `HESK_DB_PASSWORD` | `jdbc:mysql://host:3306/hesk` and credentials |
    | `HESK_TABLE_PREFIX` | default `hesk_` |
    | `HESK_CATEGORY_2SV`, `HESK_CATEGORY_ACCOUNT` | category ids; a ticket filed there is high-confidence |
-   | `HESK_AGENT_USER_ID` | staff user the notes post as |
+   | `HESK_AGENT_USER_ID` | staff user the notes and replies post as |
+   | `AGENT_REPLY_TO` | address answers should go to (the help desk's mailbox); blank = the sending account |
+   | `AGENT_REPLY_NAME` | display name on the email, default `IT Help Desk` |
+   | `AGENT_SUBJECT_FORMAT` | default `[#{trackid}] Re: {subject}`; HESK threads replies on the tracking id |
+   | `HESK_URL` | optional, e.g. `https://support.example.org`: adds a ticket link to the email |
+   | `HESK_REPLY_STATUS` | status after the reply: `3` resolved (default) or `2` replied |
    | `AGENT_MODE` | `dry-run` (default, writes nothing) · `stage` (ledger + notes, approvals honoured, nothing executed) · `execute` (also carries out approved plans) |
    | `AGENT_ESCALATES_UNMATCHED` | `true` on the **seniors** instance only |
    | `HESK_APPROVER_IDS` | optional, comma-separated HESK staff ids allowed to approve; blank = any active staff user except the agent |
@@ -133,12 +145,37 @@ action: add the member's own account to this tenant's 2SV setup group.** Details
 - **Bounded retries:** each attempt is counted *before* it runs; after `3` failed attempts the plan
   goes `failed` and staff are told. It is never retried forever.
 - The nightly `TwoSvSetupGroup.gs` prune still removes the member on enrollment or after 7 days.
-- **The reply to the requester is not sent yet** (Phase 2 step 5). The staff note says so: send the
-  draft from the staged note by hand until then.
+- **The requester is then answered** (next section).
 - `stage` is the off switch: setting `AGENT_MODE` back to `stage` stops all execution at once.
 
-**Enabling it:** the manifest's scope changed (`admin.directory.group.member` replaces the
-read-only one), so the project owner must **re-authorize in the editor** — run any function once —
+## The reply
+
+HESK's own mailer is PHP and does not fire for rows written to its database, so the agent mails the
+requester itself and then records what it sent. Runs last in each pass, only in `execute` mode, over
+plans in state `executed` (`executed → replied`, or `reply-failed`).
+
+- **One recipient:** the ticket's sender, the exact address the identity gate matched. No cc/bcc, and
+  nothing lifted from the ticket body. If the ticket's address no longer equals the one the plan was
+  made for, nothing is sent and staff are told (`requester-address-changed`).
+- **The text is the plan's draft**, built from the member's record, never from ticket text, and never
+  containing a password. The subject is one line (no header injection) and carries the tracking id.
+- **Sent as the script owner (the tenant's `automation@`) through `MailApp`** (scope
+  `script.send_mail`, not full Gmail). Answers go to `AGENT_REPLY_TO`.
+- **At most once per recorded outcome.** Order is send, then record, then ledger. A reply the agent
+  already wrote on the ticket stops a second send. A send that succeeded but could not be recorded
+  is remembered (`detail = sent`) and the retry records it *without* sending again. The recording (a
+  `replies` row, plus status/lastchange/closedat on the ticket) is one transaction, so a ticket never
+  reads "resolved" without its reply. The one unavoidable window, a crash between send and record,
+  can duplicate a harmless email; the reverse order could leave a ticket "answered" with nobody told.
+- **Bounded:** 3 reply attempts, counted before sending; then `reply-failed`, the ticket stays open
+  and staff get a note saying the change was made but the reply was not.
+- A ticket a colleague already resolved is not replied to again.
+- **Verify the HESK SQL against your version on staging** (`replies`, `tickets.closedat/closedby`).
+  The queries are written from the documented 3.x schema and have only run against the fake.
+
+**Enabling it:** the manifest's scopes changed (`admin.directory.group.member` replaces the
+read-only one; `script.send_mail` is added for the reply), so the project owner (the tenant's
+`automation@`) must **re-authorize in the editor** — run any function once —
 before the trigger can run, on each of the seniors and cadets projects. Run in `stage` for a while
 first and watch approvals work before setting `execute`.
 
@@ -171,9 +208,10 @@ first and watch approvals work before setting `execute`.
 
 1. **Now:** classify, plan, stage (this scaffold).
 2. ~~Port the eligibility gate~~ (0.2.0), ~~the account ranking~~ (0.3.0), ~~ledger state machine,
-   approval reader and re-plan guard~~ (0.4.0), ~~execute `add-2sv-group`~~ (0.5.0) — done. Next: widen scopes
+   approval reader and re-plan guard~~ (0.4.0), ~~execute `add-2sv-group`~~ (0.5.0), ~~the reply path~~ (0.6.0) — done. Next: widen scopes
    (`admin.directory.group.member`, user create) in a reviewed change; add an
    **execute** step that runs a staged plan once a staffer approves it in HESK,
-   posts the public reply and resolves the ticket.
+   posts the public reply and resolves the ticket. Reply path (`Reply.gs`, 0.6.0) done; next:
+   the account-request action, execute-mode rails (daily cap, approve-first-N), staging rollout.
 3. Optionally a model-backed classifier behind the same `classifyTicket_()`
    shape, and per-category auto-approval once the staged plans have proven right.

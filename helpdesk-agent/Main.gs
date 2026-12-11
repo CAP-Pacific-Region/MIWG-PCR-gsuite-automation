@@ -46,7 +46,9 @@ function runAgentWithLock_(cfg) {
       const intake = runAgentOnce_(cfg, io);
       // After intake, so a ticket staged this run is not looked at for approval until
       // the next one: a staffer cannot have answered a note posted seconds ago.
-      return { intake: intake, approvals: processApprovals_(cfg, io) };
+      const approvals = processApprovals_(cfg, io);
+      // Last, so a plan executed THIS run is answered in the same run.
+      return { intake: intake, approvals: approvals, replies: processReplies_(cfg, io) };
     } finally {
       conn.close();
     }

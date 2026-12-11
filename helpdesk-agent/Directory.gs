@@ -3,9 +3,10 @@
  * Description: Lookups the planner needs — CAPWATCH members by email, Workspace
  * accounts by CAPID, group membership — and agentAddToGroup_(), the only write.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.5.0
- * Date: 2026-12-09
- * Changes: 0.5.0 — addToGroup, the one write in this file.
+ * Version: 0.6.0
+ * Date: 2026-12-11
+ * Changes: 0.6.0 — sendReply, the only mail call.
+ *   0.5.0 — addToGroup, the one write in this file.
  *   0.3.0 — account ranking (Ranking.gs); retired twins no longer counted.
  *   0.2.0 — real eligibility gate (Eligibility.gs); members carry orgid + rank.
  *   0.1.0 — scaffold.
@@ -138,6 +139,20 @@ function agentAddToGroup_(group, email) {
 }
 
 /**
+ * Mails one reply. MailApp, not GmailApp: MailApp needs only script.send_mail, where
+ * GmailApp would need full mail access. It sends as the script owner (the tenant's
+ * automation@ account); `replyTo` routes answers to the help desk.
+ *
+ * @param {{to: string, subject: string, body: string, name: string, replyTo: string}} msg
+ */
+function agentSendReply_(msg) {
+  if (!msg.to || msg.to.indexOf('@') === -1) throw new Error('No recipient address.');
+  const options = { to: msg.to, subject: msg.subject, body: msg.body, name: msg.name };
+  if (msg.replyTo) options.replyTo = msg.replyTo;
+  MailApp.sendEmail(options);
+}
+
+/**
  * Would the nightly run create this member an account here? See Eligibility.gs.
  * The Level I tables are read only when the gate applies, and a missing or empty
  * file THROWS (agentParseCapwatchFile_): reading it as "no Level I" would escalate
@@ -159,6 +174,7 @@ function agentRealDeps_(cfg) {
     resolveAccount: function (member) { return agentResolveAccount_(cfg, member); },
     inGroup: agentInGroup_,
     addToGroup: agentAddToGroup_,
+    sendReply: agentSendReply_,
     eligibleForAccount: function (member) { return agentEligibleForAccount_(cfg, member); }
   };
 }

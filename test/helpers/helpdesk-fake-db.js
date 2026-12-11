@@ -10,14 +10,16 @@
  * a staging copy (helpdesk-agent/README.md).
  */
 function makeDb(seed) {
-  const db = Object.assign({ tickets: {}, notes: [], users: {}, ledger: [], writes: [] }, seed);
+  const db = Object.assign({ tickets: {}, notes: [], users: {}, ledger: [], replies: [], writes: [], fail: null }, seed);
+  let snapshot = null;
   let noteId = 1000;
 
   const rowsFor = (sql, p) => {
     if (/FROM hesk_agent_actions/.test(sql)) {
       return db.ledger.filter(r => r.instance === p[0] && r.state === p[1])
         .map(r => ({ ticket_id: String(r.ticket_id), trackid: r.trackid, plan_json: r.plan_json,
-          created_at: r.created_at, attempts: String(r.attempts || 0), detail: r.detail == null ? '' : r.detail }));
+          created_at: r.created_at, attempts: String(r.attempts || 0), reply_attempts: String(r.reply_attempts || 0),
+          detail: r.detail == null ? '' : r.detail }));
     }
     if (/FROM hesk_notes/.test(sql)) {
       return db.notes.filter(n => n.ticket === p[0])
@@ -26,6 +28,9 @@ function makeDb(seed) {
     if (/FROM hesk_users/.test(sql)) {
       const u = db.users[p[0]];
       return u ? [{ id: String(u.id), name: u.name, active: u.active }] : [];
+    }
+    if (/FROM hesk_replies/.test(sql)) {
+      return db.replies.filter(r => r.replyto === p[0] && r.staffid === p[1]).map(r => ({ id: String(r.id) }));
     }
     if (/FROM hesk_tickets WHERE id = \?/.test(sql)) {
       const t = db.tickets[p[0]];
@@ -36,6 +41,15 @@ function makeDb(seed) {
 
   return {
     db,
+    // A transaction is a snapshot: rollback puts the rows back exactly as they were.
+    setAutoCommit(on) {
+      if (!on) snapshot = JSON.stringify({ replies: db.replies, tickets: db.tickets });
+    },
+    commit() { snapshot = null; },
+    rollback() {
+      if (snapshot) { const s = JSON.parse(snapshot); db.replies = s.replies; db.tickets = s.tickets; }
+      snapshot = null;
+    },
     prepareStatement(sql) {
       const params = [];
       const bind = (i, v) => { params[i - 1] = v; };
@@ -54,6 +68,27 @@ function makeDb(seed) {
         },
         executeUpdate() {
           db.writes.push(sql.replace(/\s+/g, ' ').slice(0, 60));
+          // db.fail = { re, times }: make matching statements throw, `times` times.
+          if (db.fail && db.fail.times > 0 && db.fail.re.test(sql)) {
+            db.fail.times--;
+            throw new Error('fake db: injected failure');
+          }
+          if (/INSERT INTO hesk_replies/.test(sql)) {
+            db.replies.push({ id: db.replies.length + 1, replyto: params[0], name: params[1], message: params[2], staffid: params[3] });
+            return 1;
+          }
+          const tu = /^UPDATE hesk_tickets SET (.+) WHERE id = \?$/.exec(sql);
+          if (tu) {
+            let k2 = 0;
+            const t = db.tickets[params[params.length - 1]];
+            if (!t) return 0;
+            tu[1].split(', ').forEach(a => {
+              const col = a.split(' = ')[0];
+              if (/staffreplies = staffreplies \+ 1/.test(a)) { t.staffreplies = (t.staffreplies || 0) + 1; return; }
+              if (/\?/.test(a)) t[col] = params[k2++]; else t[col] = '(now)';
+            });
+            return 1;
+          }
           const note = /INSERT INTO hesk_notes/.test(sql);
           if (note) {
             db.notes.push({ id: ++noteId, ticket: params[0], who: params[1], dt: '2026-12-09 12:00:00', message: params[2] });
@@ -65,16 +100,20 @@ function makeDb(seed) {
           const set = {};
           m[1].split(', ').forEach(a => {
             const col = a.split(' = ')[0];
-            if (/attempts = attempts \+ 1/.test(a)) { set.attempts = '+1'; return; }
+            if (/^attempts = attempts \+ 1/.test(a)) { set.attempts = '+1'; return; }
+            if (/^reply_attempts = reply_attempts \+ 1/.test(a)) { set.reply_attempts = '+1'; return; }
             set[col] = /\?/.test(a) ? params[k++] : '(now)';
           });
           const [tid, inst, from] = [params[k], params[k + 1], params[k + 2]];
           const row = db.ledger.find(r => r.ticket_id === tid && r.instance === inst && r.state === from);
           if (!row) return 0;                      // the conditional UPDATE matched nothing
           const bump = set.attempts === '+1';
+          const bumpReply = set.reply_attempts === '+1';
           delete set.attempts;
+          delete set.reply_attempts;
           Object.assign(row, set);
           if (bump) row.attempts = (row.attempts || 0) + 1;
+          if (bumpReply) row.reply_attempts = (row.reply_attempts || 0) + 1;
           return 1;
         }
       };

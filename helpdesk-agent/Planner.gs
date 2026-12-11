@@ -41,7 +41,7 @@ function agentPopulationOf_(member) {
 
 function agentPlan_(action, fields) {
   return Object.assign({
-    action: action, reason: '', capid: '', account: '', group: '', alsoHas: [],
+    action: action, reason: '', capid: '', account: '', group: '', alsoHas: [], requester: '',
     reply: '', confidence: 'high'
   }, fields || {});
 }
@@ -54,6 +54,14 @@ function agentPlan_(action, fields) {
  * @returns {Object} a plan; see agentPlan_()
  */
 function planTicket_(ticket, classification, deps, cfg) {
+  const plan = planTicketCore_(ticket, classification, deps, cfg);
+  // WHO the ticket came from, recorded so the reply pass can refuse to send to an
+  // address that has changed since the plan was made. Not part of the plan id.
+  plan.requester = String(ticket.email || '').trim().toLowerCase();
+  return plan;
+}
+
+function planTicketCore_(ticket, classification, deps, cfg) {
   if (classification.category === 'other') {
     return agentPlan_('skip', { reason: 'not-a-2sv-or-account-ticket' });
   }

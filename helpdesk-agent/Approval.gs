@@ -3,9 +3,10 @@
  * Description: Turns a staff member's "/approve" note into an approved plan, and
  * re-checks that plan against live state before anything may act on it.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.5.0
- * Date: 2026-12-09
- * Changes: 0.5.0 — executes approved plans in AGENT_MODE=execute (Execute.gs).
+ * Version: 0.6.0
+ * Date: 2026-12-11
+ * Changes: 0.6.0 — executed note points at the reply path.
+ *   0.5.0 — executes approved plans in AGENT_MODE=execute (Execute.gs).
  *   0.4.0 — initial version (Phase 2 steps 1-3).
  ***********************************************/
 
@@ -251,10 +252,11 @@ function processApprovals_(cfg, io) {
         heskPostNote_(io.conn, cfg, row.ticket_id,
           '[Help desk agent] ' + (outcome === 'already'
             ? check.plan.account + ' was already in ' + check.plan.group + '; nothing to change.'
-            : 'Added ' + check.plan.account + ' to ' + check.plan.group + '.') +
-          ' The nightly job removes them when they enroll or after 7 days. ' +
-          'The reply to the requester has NOT been sent (replies are not enabled yet): ' +
-          'send the draft reply from the staged note above.');
+            : outcome === 'no-change'
+              ? 'Plan approved.'
+              : 'Added ' + check.plan.account + ' to ' + check.plan.group + '.') +
+          (outcome === 'no-change' ? ' No change was needed.' : ' The nightly job removes them when they enroll or after 7 days.') +
+          ' The reply to the requester follows.');
       }
     } catch (err) {
       summary.errors++;
