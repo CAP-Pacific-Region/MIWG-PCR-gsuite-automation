@@ -2,9 +2,10 @@
  * File: Hesk.gs
  * Description: The only file that talks to the HESK database, over JDBC.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.6.2
+ * Version: 0.7.0
  * Date: 2026-12-11
- * Changes: 0.6.2 — client certificate and key (Apps Script takes all three).
+ * Changes: 0.7.0 — HESK 3.7 customer tables: the sender is the REQUESTER customer, replies have no `name`.
+ *   0.6.2 — client certificate and key (Apps Script takes all three).
  *   0.6.1 — TLS certificate for the connection.
  *   0.6.0 — reply states, reply attempts, transactional reply + resolve.
  *   0.5.0 — attempts counter and attempt-error recording.
@@ -20,10 +21,15 @@
  * ever a bound value, never part of a statement.
  *
  * HESK tables used (names are <prefix> + the below):
- *   tickets  id, trackid, name, email, category, subject, message, dt, status
- *            status 0 = New
+ *   tickets  id, trackid, u_name, u_email, category, subject, message, dt, status, lastchange,
+ *            lastreplier, replierid, staffreplies, closedat, closedby   (status 0 = New).
+ *            The SENDER is not read from u_name/u_email: it is the customer linked as REQUESTER
+ *            (ticket_to_customer -> customers), the address HESK itself mails. u_email is only a
+ *            cross-check; see heskSettleSender_.
+ *   customers          id, name, email, ...
+ *   ticket_to_customer id, ticket_id, customer_id, customer_type   ('REQUESTER' | 'FOLLOWER')
  *   notes    id, ticket, who, dt, message   (private staff notes)
- *   replies  id, replyto, name, message, dt, staffid   (what the requester is shown)
+ *   replies  id, replyto, message, message_html, dt, staffid   (what the requester is shown; no `name`)
  *   users    id, name, active               (HESK staff; active = '1')
  * Plus the agent's own ledger, created by the SQL in README.md:
  *   agent_actions  PK (ticket_id, instance)
@@ -113,14 +119,54 @@ function heskBind_(stmt, params) {
  */
 function heskFetchUnprocessed_(conn, cfg) {
   const p = cfg.TABLE_PREFIX;
-  return heskQuery_(conn,
-    'SELECT t.id, t.trackid, t.name, t.email, t.category, t.subject, t.message, t.dt ' +
-    'FROM ' + p + 'tickets t ' +
+  return heskSettleSender_(heskQuery_(conn,
+    heskTicketSelect_(p) +
     'LEFT JOIN ' + p + 'agent_actions a ON a.ticket_id = t.id AND a.instance = ? ' +
     'WHERE t.status = 0 AND a.ticket_id IS NULL ' +
     'AND t.dt >= DATE_SUB(NOW(), INTERVAL ? DAY) ' +
     'ORDER BY t.id DESC LIMIT ?',
-    [cfg.POPULATION, cfg.MAX_TICKET_AGE_DAYS, cfg.BATCH_SIZE]);
+    [cfg.POPULATION, cfg.MAX_TICKET_AGE_DAYS, cfg.BATCH_SIZE]));
+}
+
+/**
+ * The ticket columns the agent reads, with the sender taken from the REQUESTER
+ * customer. Ends in a space so a caller can append further JOINs / a WHERE.
+ */
+function heskTicketSelect_(p) {
+  return 'SELECT t.id, t.trackid, c.name AS name, c.email AS email, t.u_email AS legacy_email, ' +
+    't.category, t.subject, t.message, t.dt, t.status ' +
+    'FROM ' + p + 'tickets t ' +
+    'JOIN ' + p + "ticket_to_customer tc ON tc.ticket_id = t.id AND tc.customer_type = 'REQUESTER' " +
+    'JOIN ' + p + 'customers c ON c.id = tc.customer_id ';
+}
+
+/**
+ * Fails CLOSED on a sender we cannot vouch for. The identity gate acts only on the
+ * address a ticket came from, so that address must be unambiguous:
+ *   - the customer's email and the ticket's own copy (u_email) must agree, and
+ *   - the ticket must have exactly one REQUESTER.
+ * Otherwise `email` is blanked, which the planner treats as "no known sender" (nothing
+ * is done to anyone, and the reply pass refuses to send). Duplicate join rows collapse
+ * to one.
+ */
+function heskSettleSender_(rows) {
+  const seen = {};
+  rows.forEach(function (r) { seen[r.id] = (seen[r.id] || 0) + 1; });
+  const out = [];
+  const done = {};
+  rows.forEach(function (r) {
+    if (done[r.id]) return;
+    done[r.id] = true;
+    const a = String(r.email || '').trim().toLowerCase();
+    const b = String(r.legacy_email || '').trim().toLowerCase();
+    if (seen[r.id] > 1 || !a || (b && a !== b)) {
+      r.email = '';
+      r.senderUnverified = true;
+    }
+    delete r.legacy_email;
+    out.push(r);
+  });
+  return out;
 }
 
 /**
@@ -235,10 +281,9 @@ function heskFetchStaffUser_(conn, cfg, userId) {
 
 /** One ticket as it is NOW, or null. */
 function heskFetchTicket_(conn, cfg, ticketId) {
-  const rows = heskQuery_(conn,
-    'SELECT id, trackid, name, email, category, subject, message, dt, status FROM ' +
-    cfg.TABLE_PREFIX + 'tickets WHERE id = ?',
-    [Number(ticketId)]);
+  const rows = heskSettleSender_(heskQuery_(conn,
+    heskTicketSelect_(cfg.TABLE_PREFIX) + 'WHERE t.id = ?',
+    [Number(ticketId)]));
   return rows[0] || null;
 }
 
@@ -305,8 +350,10 @@ function heskRecordReply_(conn, cfg, ticketId, text) {
   conn.setAutoCommit(false);
   try {
     heskExec_(conn,
-      'INSERT INTO ' + p + 'replies (replyto, name, message, dt, staffid) VALUES (?, ?, ?, NOW(), ?)',
-      [Number(ticketId), cfg.REPLY_NAME, heskEscape_(text), cfg.HESK_AGENT_USER_ID]);
+      // HESK 3.7 keeps the text twice (`message`, `message_html`) and has no `name` column: the
+      // author shown is the staff user. Both carry the same escaped text.
+      'INSERT INTO ' + p + 'replies (replyto, message, message_html, dt, staffid) VALUES (?, ?, ?, NOW(), ?)',
+      [Number(ticketId), heskEscape_(text), heskEscape_(text), cfg.HESK_AGENT_USER_ID]);
     heskExec_(conn,
       'UPDATE ' + p + 'tickets SET status = ?, lastchange = NOW(), lastreplier = ?, replierid = ?, ' +
       'staffreplies = staffreplies + 1' + (resolved ? ', closedat = NOW(), closedby = ?' : '') +

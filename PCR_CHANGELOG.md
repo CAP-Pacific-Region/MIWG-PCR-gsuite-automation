@@ -31,6 +31,17 @@ by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a
 type is refused, and the cadet-transition Level I exemption is not applied (it needs
 cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
+### Fixed — `helpdesk-agent/Hesk.gs` 0.7.0: HESK 3.7's customer tables
+
+Verified against the live schema (column names only): `hesk_tickets` no longer has `name`/`email`
+(the first preview died on `Unknown column 't.name'`). The sender is now the customer linked as
+`REQUESTER` (`ticket_to_customer` -> `customers`), the address HESK itself mails, and `u_email`
+is only a cross-check. **Fail closed:** if the two disagree, or a ticket has more than one
+REQUESTER, or the customer has no email, the address is blanked, so nothing is done for anyone and
+the reply pass refuses to mail. `hesk_replies` has no `name` column, so the reply insert now writes
+`message` and `message_html`. Tests: `test/HelpdeskAgent.hesk-schema.test.js` (mutation-checked
+7/7) and the fake DB now speaks the 3.7 shape.
+
 ### Fixed — `helpdesk-agent/Hesk.gs` 0.6.1: TLS to a non-Cloud-SQL MySQL
 
 `useSSL=true` made `Jdbc.getConnection` fail with `Invalid argument: _serverSslCertificate`:

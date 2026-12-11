@@ -32,9 +32,20 @@ function makeDb(seed) {
     if (/FROM hesk_replies/.test(sql)) {
       return db.replies.filter(r => r.replyto === p[0] && r.staffid === p[1]).map(r => ({ id: String(r.id) }));
     }
-    if (/FROM hesk_tickets WHERE id = \?/.test(sql)) {
-      const t = db.tickets[p[0]];
-      return t ? [Object.assign({}, t)] : [];
+    if (/FROM hesk_tickets t JOIN hesk_ticket_to_customer tc ON tc\.ticket_id = t\.id AND tc\.customer_type = 'REQUESTER' JOIN hesk_customers c ON c\.id = tc\.customer_id/.test(sql.replace(/\s+/g, ' '))) {
+      // HESK 3.7 shape: the sender comes from the customer table; u_email is the ticket's own copy.
+      const byId = /WHERE t\.id = \?/.test(sql);
+      const open = byId ? [db.tickets[p[0]]].filter(Boolean)
+        : Object.values(db.tickets).filter(t => String(t.status) === '0' &&
+            !db.ledger.some(r => r.ticket_id === Number(t.id) && r.instance === p[0]));
+      const out = [];
+      open.forEach(t => {
+        const row = { id: String(t.id), trackid: t.trackid, name: t.name, email: t.email,
+          legacy_email: t.legacy_email == null ? t.email : t.legacy_email,
+          category: t.category, subject: t.subject, message: t.message, dt: t.dt, status: String(t.status) };
+        for (let i = 0; i < (t.requesters || 1); i++) out.push(Object.assign({}, row));
+      });
+      return out;
     }
     throw new Error('fake db: unhandled query ' + sql);
   };
@@ -74,7 +85,7 @@ function makeDb(seed) {
             throw new Error('fake db: injected failure');
           }
           if (/INSERT INTO hesk_replies/.test(sql)) {
-            db.replies.push({ id: db.replies.length + 1, replyto: params[0], name: params[1], message: params[2], staffid: params[3] });
+            db.replies.push({ id: db.replies.length + 1, replyto: params[0], message: params[1], message_html: params[2], staffid: params[3] });
             return 1;
           }
           const tu = /^UPDATE hesk_tickets SET (.+) WHERE id = \?$/.exec(sql);

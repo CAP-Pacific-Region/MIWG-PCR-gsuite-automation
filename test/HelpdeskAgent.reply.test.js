@@ -184,6 +184,14 @@ section('When NOT to send');
     agentNotes(w).some(n => /could NOT be sent/.test(n) && /change was made/.test(n)), true);
 }
 {
+  // The customer's address and the ticket's own copy disagree: whose ticket is it? Don't mail either.
+  const w = world({ state: 'executed', ticket: { legacy_email: 'someone.else@example.net' } });
+  const g = google();
+  replyPass(w, g);
+  check('a sender HESK itself cannot agree on is not mailed',
+    [g.mail.length, row(w).state, row(w).detail], [0, 'reply-failed', 'requester-address-changed']);
+}
+{
   const w = world({ state: 'executed', ticket: { status: '3' } });
   const g = google();
   const s = replyPass(w, g);

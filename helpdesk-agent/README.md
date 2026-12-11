@@ -178,7 +178,7 @@ plans in state `executed` (`executed → replied`, or `reply-failed`).
 - **Bounded:** 3 reply attempts, counted before sending; then `reply-failed`, the ticket stays open
   and staff get a note saying the change was made but the reply was not.
 - A ticket a colleague already resolved is not replied to again.
-- **Verify the HESK SQL against your version on staging** (`replies`, `tickets.closedat/closedby`).
+- **Verified against HESK 3.7's schema** (column names, 2026-12-11): the sender is the REQUESTER customer, not `tickets.name/email`; `replies` has no `name`. **Still to verify on staging:** what `replies` and `notes` require beyond the columns written (NOT NULL columns without defaults), and how `message` vs `message_html` render. Older HESK versions have a different shape and are not supported.
   The queries are written from the documented 3.x schema and have only run against the fake.
 
 **Enabling it:** the manifest's scopes changed (`admin.directory.group.member` replaces the
