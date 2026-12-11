@@ -25,6 +25,8 @@ function load(props) {
     source + '\n; return { heskConnect_, getAgentConfig_ };')(Jdbc, PropertiesService, { log() {}, error() {} });
   return { mod, calls };
 }
+// Booleans only: a credential-derived value must never reach check(), which logs its arguments.
+const flag = (c) => (c ? true : false);
 const CERT = '-----BEGIN CERTIFICATE-----\nMIIBplaceholder\n-----END CERTIFICATE-----';
 const base = { HESK_DB_URL: 'jdbc:mysql://db.example.org:3306/hesk?useSSL=true', HESK_DB_USER: 'u', HESK_DB_PASSWORD: 'pw-placeholder' };
 
@@ -34,7 +36,8 @@ section('With a certificate');
   mod.heskConnect_(mod.getAgentConfig_());
   check('the certificate is handed over as _serverSslCertificate', calls[0][1]._serverSslCertificate, CERT);
   check('user and password go in the info object, not the URL',
-    [calls[0][1].user, calls[0][1].password, calls[0][0].indexOf('pw-placeholder')], ['u', 'pw-placeholder', -1]);
+    [calls[0][1].user, flag(calls[0][1].password === 'pw-placeholder'), flag(calls[0][0].indexOf('pw-placeholder') === -1)],
+    ['u', true, true]);
 }
 {
   const { mod, calls } = load(Object.assign({ HESK_DB_SSL_CERT: CERT.replace(/\n/g, '\\n') }, base));
@@ -53,7 +56,8 @@ section('Without one');
 {
   const { mod, calls } = load(Object.assign({}, base, { HESK_DB_URL: 'jdbc:mysql://db.example.org:3306/hesk' }));
   mod.heskConnect_(mod.getAgentConfig_());
-  check('a plain URL still connects the plain way', [calls[0].length, calls[0][1], calls[0][2]], [3, 'u', 'pw-placeholder']);
+  check('a plain URL still connects the plain way',
+    [calls[0].length, calls[0][1], flag(calls[0][2] === 'pw-placeholder')], [3, 'u', true]);
 }
 
 done();
