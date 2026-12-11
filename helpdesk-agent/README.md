@@ -57,19 +57,25 @@ days), so an exemption cannot become permanent.
    script.google.com/home/usersettings. Deploy with `npm run push:helpdesk:seniors` /
    `npm run push:helpdesk:cadets` (`--force`: the repo's manifest wins). Nothing to deploy as a web app.
 2. **Allow Google's IP ranges** on the HESK database host, and create a DB user:
+   Run these with **your HESK database selected** (in phpMyAdmin, click it first); the table names
+   below assume the default `hesk_` prefix and deliberately carry no database name. On cPanel hosting
+   the database and user names are prefixed (e.g. `account_hesk`), and users and privileges are managed
+   under *MySQL Databases* instead of `CREATE USER`/`GRANT`; the column-limited `UPDATE` grant may not
+   be available there, in which case grant `UPDATE` on `hesk_tickets` and rely on the code.
+
    ```sql
    CREATE USER 'gas_agent'@'%' IDENTIFIED BY '...';
-   GRANT SELECT ON hesk.hesk_tickets TO 'gas_agent'@'%';
-   GRANT SELECT ON hesk.hesk_categories TO 'gas_agent'@'%';
-   GRANT SELECT ON hesk.hesk_users TO 'gas_agent'@'%';
-   GRANT SELECT, INSERT ON hesk.hesk_notes TO 'gas_agent'@'%';
+   GRANT SELECT ON hesk_tickets TO 'gas_agent'@'%';
+   GRANT SELECT ON hesk_categories TO 'gas_agent'@'%';
+   GRANT SELECT ON hesk_users TO 'gas_agent'@'%';
+   GRANT SELECT, INSERT ON hesk_notes TO 'gas_agent'@'%';
    -- the reply path (execute mode): record the reply, resolve the ticket
-   GRANT SELECT, INSERT ON hesk.hesk_replies TO 'gas_agent'@'%';
+   GRANT SELECT, INSERT ON hesk_replies TO 'gas_agent'@'%';
    GRANT UPDATE (status, lastchange, lastreplier, replierid, staffreplies, closedat, closedby)
-     ON hesk.hesk_tickets TO 'gas_agent'@'%';   -- columns only: no other ticket field is writable
-   GRANT SELECT, INSERT, UPDATE ON hesk.hesk_agent_actions TO 'gas_agent'@'%';
+     ON hesk_tickets TO 'gas_agent'@'%';   -- columns only: no other ticket field is writable
+   GRANT SELECT, INSERT, UPDATE ON hesk_agent_actions TO 'gas_agent'@'%';
 
-   CREATE TABLE hesk.hesk_agent_actions (
+   CREATE TABLE hesk_agent_actions (
      ticket_id  INT UNSIGNED NOT NULL,
      instance   VARCHAR(16)  NOT NULL,          -- 'seniors' | 'cadets'
      trackid    VARCHAR(13)  NOT NULL,
@@ -88,7 +94,7 @@ days), so an exemption cannot become permanent.
      PRIMARY KEY (ticket_id, instance)
    );
    ```
-   Already created the table before 0.6.0? `ALTER TABLE hesk.hesk_agent_actions ADD COLUMN
+   Already created the table before 0.6.0? `ALTER TABLE hesk_agent_actions ADD COLUMN
    reply_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER attempts;`
 3. **Create a HESK staff user** for the agent (its id is `HESK_AGENT_USER_ID`).
 4. **Script Properties** (the `TENANT_*` ones copy from `config-tenants/<tenant>.json`):
