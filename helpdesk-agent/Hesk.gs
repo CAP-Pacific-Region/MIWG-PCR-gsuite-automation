@@ -2,9 +2,10 @@
  * File: Hesk.gs
  * Description: The only file that talks to the HESK database, over JDBC.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.6.1
+ * Version: 0.6.2
  * Date: 2026-12-11
- * Changes: 0.6.1 — TLS certificate for the connection.
+ * Changes: 0.6.2 — client certificate and key (Apps Script takes all three).
+ *   0.6.1 — TLS certificate for the connection.
  *   0.6.0 — reply states, reply attempts, transactional reply + resolve.
  *   0.5.0 — attempts counter and attempt-error recording.
  *   0.4.0 — ledger state machine; approval and revalidation fetchers.
@@ -32,10 +33,17 @@ function heskConnect_(cfg) {
   if (!cfg.DB_URL) throw new Error('HESK_DB_URL is not set.');
   // TLS to a non-Cloud-SQL server needs its certificate handed over explicitly.
   if (cfg.DB_SSL_CERT) {
+    // Apps Script takes the three TLS arguments as a set.
+    if (!cfg.DB_SSL_CLIENT_CERT || !cfg.DB_SSL_CLIENT_KEY) {
+      throw new Error('HESK_DB_SSL_CERT is set but HESK_DB_SSL_CLIENT_CERT / HESK_DB_SSL_CLIENT_KEY are not. ' +
+        'Apps Script needs the client certificate and key together with the server certificate (see README).');
+    }
     return Jdbc.getConnection(cfg.DB_URL, {
       user: cfg.DB_USER,
       password: cfg.DB_PASSWORD,
-      _serverSslCertificate: cfg.DB_SSL_CERT
+      _serverSslCertificate: cfg.DB_SSL_CERT,
+      _clientSslCertificate: cfg.DB_SSL_CLIENT_CERT,
+      _clientSslKey: cfg.DB_SSL_CLIENT_KEY
     });
   }
   if (/useSSL=true|sslMode=(REQUIRED|VERIFY)/i.test(cfg.DB_URL)) {

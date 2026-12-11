@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.6.1
+ * Version: 0.6.2
  * Date: 2026-12-11
- * Changes: 0.6.1 — HESK_DB_SSL_CERT.
+ * Changes: 0.6.2 — client certificate and key for TLS.
+ *   0.6.1 — HESK_DB_SSL_CERT.
  *   0.6.0 — reply settings.
  *   0.5.0 — 'execute' mode; manifest scope widened to group membership.
  *   0.4.0 — HESK_APPROVER_IDS.
@@ -91,6 +92,14 @@ function getAgentConfig_() {
      * because the properties editor can flatten a pasted PEM onto one line.
      */
     DB_SSL_CERT: get('HESK_DB_SSL_CERT').replace(/\\n/g, '\n').trim(),
+    /**
+     * Apps Script takes the three TLS arguments as a SET, so a TLS connection also needs
+     * a client certificate and its private key (MySQL 8 generates client-cert.pem and
+     * client-key.pem beside the server certificate). The KEY is a secret: it lives in
+     * Script Properties like the password, and is never logged.
+     */
+    DB_SSL_CLIENT_CERT: get('HESK_DB_SSL_CLIENT_CERT').replace(/\\n/g, '\n').trim(),
+    DB_SSL_CLIENT_KEY: get('HESK_DB_SSL_CLIENT_KEY').replace(/\\n/g, '\n').trim(),
 
     /**
      * HESK table prefix (default 'hesk_'). It is concatenated into SQL, which

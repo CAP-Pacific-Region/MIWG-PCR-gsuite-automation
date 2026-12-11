@@ -27,24 +27,39 @@ function load(props) {
 }
 // Booleans only: a credential-derived value must never reach check(), which logs its arguments.
 const flag = (c) => (c ? true : false);
+const CCERT = '-----BEGIN CERTIFICATE-----\nMIIBclientplaceholder\n-----END CERTIFICATE-----';
+const CKEY = '-----BEGIN RSA PRIVATE KEY-----\nMIIEplaceholder\n-----END RSA PRIVATE KEY-----';
 const CERT = '-----BEGIN CERTIFICATE-----\nMIIBplaceholder\n-----END CERTIFICATE-----';
+const tls = { HESK_DB_SSL_CERT: CERT, HESK_DB_SSL_CLIENT_CERT: CCERT, HESK_DB_SSL_CLIENT_KEY: CKEY };
 const base = { HESK_DB_URL: 'jdbc:mysql://db.example.org:3306/hesk?useSSL=true', HESK_DB_USER: 'u', HESK_DB_PASSWORD: 'pw-placeholder' };
 
 section('With a certificate');
 {
-  const { mod, calls } = load(Object.assign({ HESK_DB_SSL_CERT: CERT }, base));
+  const { mod, calls } = load(Object.assign({}, tls, base));
   mod.heskConnect_(mod.getAgentConfig_());
-  check('the certificate is handed over as _serverSslCertificate', calls[0][1]._serverSslCertificate, CERT);
+  check('all three TLS arguments are handed over together',
+    [calls[0][1]._serverSslCertificate, calls[0][1]._clientSslCertificate, flag(calls[0][1]._clientSslKey === CKEY)],
+    [CERT, CCERT, true]);
   check('user and password go in the info object, not the URL',
     [calls[0][1].user, flag(calls[0][1].password === 'pw-placeholder'), flag(calls[0][0].indexOf('pw-placeholder') === -1)],
     ['u', true, true]);
 }
 {
-  const { mod, calls } = load(Object.assign({ HESK_DB_SSL_CERT: CERT.replace(/\n/g, '\\n') }, base));
+  const { mod, calls } = load(Object.assign({}, tls, base, { HESK_DB_SSL_CERT: CERT.replace(/\n/g, '\\n'),
+    HESK_DB_SSL_CLIENT_KEY: CKEY.replace(/\n/g, '\\n') }));
   mod.heskConnect_(mod.getAgentConfig_());
-  check('a one-line PEM with literal \\n is restored to real line breaks', calls[0][1]._serverSslCertificate, CERT);
+  check('one-line PEMs with literal \\n are restored to real line breaks',
+    [calls[0][1]._serverSslCertificate, flag(calls[0][1]._clientSslKey === CKEY)], [CERT, true]);
 }
 
+section('Without the full set');
+for (const [label, miss] of [['no client certificate', 'HESK_DB_SSL_CLIENT_CERT'], ['no client key', 'HESK_DB_SSL_CLIENT_KEY']]) {
+  const p = Object.assign({}, tls, base); delete p[miss];
+  const { mod, calls } = load(p);
+  let msg = '';
+  try { mod.heskConnect_(mod.getAgentConfig_()); } catch (e) { msg = e.message; }
+  check(label + ': refused with an instruction, nothing dialled', [/SSL_CLIENT/.test(msg), calls.length], [true, 0]);
+}
 section('Without one');
 {
   const { mod, calls } = load(base);

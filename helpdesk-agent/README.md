@@ -103,6 +103,7 @@ days), so an exemption cannot become permanent.
    |---|---|
    | `HESK_DB_URL` / `HESK_DB_USER` / `HESK_DB_PASSWORD` | `jdbc:mysql://host:3306/hesk` and credentials |
    | `HESK_DB_SSL_CERT` | the MySQL server's CA or server certificate (PEM, public). **Required whenever the URL has `useSSL=true`** — without it Apps Script fails with `Invalid argument: _serverSslCertificate`. On the server: `cat /var/lib/mysql/ca.pem` (or `openssl s_client -starttls mysql -connect localhost:3306 -showcerts`). Pasting it on one line with literal `\n` for the breaks also works |
+   | `HESK_DB_SSL_CLIENT_CERT` / `HESK_DB_SSL_CLIENT_KEY` | the client certificate and **private key** (`client-cert.pem`, `client-key.pem` beside the server certificate in MySQL's data directory). Apps Script takes all three TLS arguments as a set, so these are required with `HESK_DB_SSL_CERT`. **The key is a secret**: type it only into Script Properties, never into chat or a file in the repo |
    | `HESK_TABLE_PREFIX` | default `hesk_` |
    | `HESK_CATEGORY_2SV`, `HESK_CATEGORY_ACCOUNT` | category ids; a ticket filed there is high-confidence |
    | `HESK_AGENT_USER_ID` | staff user the notes and replies post as |
