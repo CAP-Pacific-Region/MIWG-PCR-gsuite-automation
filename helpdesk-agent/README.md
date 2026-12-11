@@ -102,6 +102,7 @@ days), so an exemption cannot become permanent.
    | Property | Meaning |
    |---|---|
    | `HESK_DB_URL` / `HESK_DB_USER` / `HESK_DB_PASSWORD` | `jdbc:mysql://host:3306/hesk` and credentials |
+   | `HESK_DB_SSL_CERT` | the MySQL server's CA or server certificate (PEM, public). **Required whenever the URL has `useSSL=true`** — without it Apps Script fails with `Invalid argument: _serverSslCertificate`. On the server: `cat /var/lib/mysql/ca.pem` (or `openssl s_client -starttls mysql -connect localhost:3306 -showcerts`). Pasting it on one line with literal `\n` for the breaks also works |
    | `HESK_TABLE_PREFIX` | default `hesk_` |
    | `HESK_CATEGORY_2SV`, `HESK_CATEGORY_ACCOUNT` | category ids; a ticket filed there is high-confidence |
    | `HESK_AGENT_USER_ID` | staff user the notes and replies post as |

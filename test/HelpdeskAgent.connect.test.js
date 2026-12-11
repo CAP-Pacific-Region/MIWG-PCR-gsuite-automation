@@ -1,0 +1,59 @@
+/**
+ * helpdesk-agent/Hesk.gs heskConnect_ — how the database connection is opened.
+ *
+ * Apps Script's JDBC refuses a TLS connection to a non-Cloud-SQL MySQL unless the
+ * server certificate is passed as `_serverSslCertificate`. These tests pin that the
+ * certificate is passed (and only then), that the password is never put in the URL,
+ * and that asking for TLS without a certificate fails with an instruction rather than
+ * Google's opaque "Invalid argument".
+ *
+ * All values are synthetic placeholders. Run: npm test
+ */
+const fs = require('fs');
+const path = require('path');
+const { makeChecker } = require('./helpers/apps-script');
+
+const { section, check, done } = makeChecker();
+const APP = path.join(__dirname, '..', 'helpdesk-agent');
+const source = ['Config.gs', 'Hesk.gs'].map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
+
+function load(props) {
+  const calls = [];
+  const Jdbc = { getConnection: (...args) => { calls.push(args); return { fake: true }; } };
+  const PropertiesService = { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null) }) };
+  const mod = new Function('Jdbc', 'PropertiesService', 'console',
+    source + '\n; return { heskConnect_, getAgentConfig_ };')(Jdbc, PropertiesService, { log() {}, error() {} });
+  return { mod, calls };
+}
+const CERT = '-----BEGIN CERTIFICATE-----\nMIIBplaceholder\n-----END CERTIFICATE-----';
+const base = { HESK_DB_URL: 'jdbc:mysql://db.example.org:3306/hesk?useSSL=true', HESK_DB_USER: 'u', HESK_DB_PASSWORD: 'pw-placeholder' };
+
+section('With a certificate');
+{
+  const { mod, calls } = load(Object.assign({ HESK_DB_SSL_CERT: CERT }, base));
+  mod.heskConnect_(mod.getAgentConfig_());
+  check('the certificate is handed over as _serverSslCertificate', calls[0][1]._serverSslCertificate, CERT);
+  check('user and password go in the info object, not the URL',
+    [calls[0][1].user, calls[0][1].password, calls[0][0].indexOf('pw-placeholder')], ['u', 'pw-placeholder', -1]);
+}
+{
+  const { mod, calls } = load(Object.assign({ HESK_DB_SSL_CERT: CERT.replace(/\n/g, '\\n') }, base));
+  mod.heskConnect_(mod.getAgentConfig_());
+  check('a one-line PEM with literal \\n is restored to real line breaks', calls[0][1]._serverSslCertificate, CERT);
+}
+
+section('Without one');
+{
+  const { mod, calls } = load(base);
+  let msg = '';
+  try { mod.heskConnect_(mod.getAgentConfig_()); } catch (e) { msg = e.message; }
+  check('TLS requested with no certificate: refused with an instruction, nothing dialled',
+    [/HESK_DB_SSL_CERT/.test(msg), calls.length], [true, 0]);
+}
+{
+  const { mod, calls } = load(Object.assign({}, base, { HESK_DB_URL: 'jdbc:mysql://db.example.org:3306/hesk' }));
+  mod.heskConnect_(mod.getAgentConfig_());
+  check('a plain URL still connects the plain way', [calls[0].length, calls[0][1], calls[0][2]], [3, 'u', 'pw-placeholder']);
+}
+
+done();

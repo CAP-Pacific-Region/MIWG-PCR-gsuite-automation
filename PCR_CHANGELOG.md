@@ -31,6 +31,14 @@ by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a
 type is refused, and the cadet-transition Level I exemption is not applied (it needs
 cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 
+### Fixed — `helpdesk-agent/Hesk.gs` 0.6.1: TLS to a non-Cloud-SQL MySQL
+
+`useSSL=true` made `Jdbc.getConnection` fail with `Invalid argument: _serverSslCertificate`:
+Apps Script needs the server's certificate passed explicitly. New Script Property
+`HESK_DB_SSL_CERT` (a public certificate, not a secret) is handed over as `_serverSslCertificate`,
+with user and password moved into the info object. TLS requested without a certificate now fails
+with an instruction instead of Google's opaque error. Tests: `test/HelpdeskAgent.connect.test.js`.
+
 ### Added — `helpdesk-agent/Reply.gs` 0.6.0: the reply path (Phase 2 step 5)
 
 After a plan is executed the agent mails the requester itself (HESK's PHP mailer does not fire for

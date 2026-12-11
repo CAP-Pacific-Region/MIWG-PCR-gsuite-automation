@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.6.0
+ * Version: 0.6.1
  * Date: 2026-12-11
- * Changes: 0.6.0 — reply settings.
+ * Changes: 0.6.1 — HESK_DB_SSL_CERT.
+ *   0.6.0 — reply settings.
  *   0.5.0 — 'execute' mode; manifest scope widened to group membership.
  *   0.4.0 — HESK_APPROVER_IDS.
  *   0.3.0 — AGENT_LIVE_TWIN_DAYS.
@@ -82,6 +83,14 @@ function getAgentConfig_() {
     DB_URL: get('HESK_DB_URL'),
     DB_USER: get('HESK_DB_USER'),
     DB_PASSWORD: get('HESK_DB_PASSWORD'),
+    /**
+     * The MySQL server's CA (or server) certificate, PEM. Apps Script's JDBC needs it
+     * for a TLS connection to a server that is not Cloud SQL: with useSSL=true and no
+     * certificate it fails with "Invalid argument: _serverSslCertificate". It is a
+     * PUBLIC certificate, not a secret. A literal "\n" is accepted for line breaks
+     * because the properties editor can flatten a pasted PEM onto one line.
+     */
+    DB_SSL_CERT: get('HESK_DB_SSL_CERT').replace(/\\n/g, '\n').trim(),
 
     /**
      * HESK table prefix (default 'hesk_'). It is concatenated into SQL, which
