@@ -2,9 +2,10 @@
  * File: Hesk.gs
  * Description: The only file that talks to the HESK database, over JDBC.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.7.0
+ * Version: 0.7.1
  * Date: 2026-12-11
- * Changes: 0.7.0 — HESK 3.7 customer tables: the sender is the REQUESTER customer, replies have no `name`.
+ * Changes: 0.7.1 — notes insert sets the NOT NULL `attachments` column.
+ *   0.7.0 — HESK 3.7 customer tables: the sender is the REQUESTER customer, replies have no `name`.
  *   0.6.2 — client certificate and key (Apps Script takes all three).
  *   0.6.1 — TLS certificate for the connection.
  *   0.6.0 — reply states, reply attempts, transactional reply + resolve.
@@ -195,7 +196,9 @@ function heskPostNote_(conn, cfg, ticketId, text) {
   const p = cfg.TABLE_PREFIX;
   if (!cfg.HESK_AGENT_USER_ID) throw new Error('HESK_AGENT_USER_ID is not set.');
   return heskExec_(conn,
-    'INSERT INTO ' + p + 'notes (ticket, who, dt, message) VALUES (?, ?, NOW(), ?)',
+    // `attachments` is NOT NULL with no default (a TEXT column cannot have one), so a strict-mode
+    // insert that leaves it out is refused. '' = no attachments.
+    'INSERT INTO ' + p + "notes (ticket, who, dt, message, attachments) VALUES (?, ?, NOW(), ?, '')",
     [Number(ticketId), cfg.HESK_AGENT_USER_ID, heskEscape_(text)]);
 }
 

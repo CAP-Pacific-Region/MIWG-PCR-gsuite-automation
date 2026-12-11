@@ -39,7 +39,7 @@ Verified against the live schema (column names only): `hesk_tickets` no longer h
 is only a cross-check. **Fail closed:** if the two disagree, or a ticket has more than one
 REQUESTER, or the customer has no email, the address is blanked, so nothing is done for anyone and
 the reply pass refuses to mail. `hesk_replies` has no `name` column, so the reply insert now writes
-`message` and `message_html`. Tests: `test/HelpdeskAgent.hesk-schema.test.js` (mutation-checked
+`message` and `message_html`. 0.7.1: `hesk_notes.attachments` is NOT NULL with no default, so the note insert (every staged plan) would have been refused in strict mode; it now sets `attachments = ''`. Tests: `test/HelpdeskAgent.hesk-schema.test.js` (mutation-checked
 7/7) and the fake DB now speaks the 3.7 shape.
 
 ### Fixed — `helpdesk-agent/Hesk.gs` 0.6.1: TLS to a non-Cloud-SQL MySQL

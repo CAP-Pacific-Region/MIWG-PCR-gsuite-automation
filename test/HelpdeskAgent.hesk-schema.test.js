@@ -67,6 +67,8 @@ section('The SQL is pinned to the real HESK 3.7 columns');
   check('the sender comes via the REQUESTER link', [/ticket_to_customer/.test(sql), /customer_type = 'REQUESTER'/.test(sql), /customers c/.test(sql)], [true, true, true]);
   check('the sender address is the CUSTOMER\'s; the ticket\'s own copy is only the cross-check',
     [/c\.email AS email/.test(sql), /t\.u_email AS legacy_email/.test(sql), /t\.u_email AS email/.test(sql)], [true, true, false]);
+  check('a note insert sets the NOT NULL attachments column (strict mode refuses it otherwise)',
+    /notes \(ticket, who, dt, message, attachments\) VALUES \(\?, \?, NOW\(\), \?, ''\)/.test(sql), true);
   check('a reply insert has no `name` column and carries message_html',
     [/INSERT INTO ' \+ p \+ 'replies \(replyto, name/.test(sql), /replies \(replyto, message, message_html, dt, staffid\)/.test(sql)], [false, true]);
 }
