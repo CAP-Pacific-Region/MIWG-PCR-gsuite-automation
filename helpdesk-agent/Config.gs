@@ -2,9 +2,10 @@
  * File: Config.gs
  * Description: Per-tenant configuration for the HESK help-desk agent.
  * Author: Maj Isaac Wilson IV, California Wing
- * Version: 0.6.2
+ * Version: 0.6.3
  * Date: 2026-12-11
- * Changes: 0.6.2 — client certificate and key for TLS.
+ * Changes: 0.6.3 — PEMs rebuilt from their base64 (the properties editor flattens them).
+ *   0.6.2 — client certificate and key for TLS.
  *   0.6.1 — HESK_DB_SSL_CERT.
  *   0.6.0 — reply settings.
  *   0.5.0 — 'execute' mode; manifest scope widened to group membership.
@@ -91,15 +92,15 @@ function getAgentConfig_() {
      * PUBLIC certificate, not a secret. A literal "\n" is accepted for line breaks
      * because the properties editor can flatten a pasted PEM onto one line.
      */
-    DB_SSL_CERT: get('HESK_DB_SSL_CERT').replace(/\\n/g, '\n').trim(),
+    DB_SSL_CERT: agentNormalizePem_(get('HESK_DB_SSL_CERT')),
     /**
      * Apps Script takes the three TLS arguments as a SET, so a TLS connection also needs
      * a client certificate and its private key (MySQL 8 generates client-cert.pem and
      * client-key.pem beside the server certificate). The KEY is a secret: it lives in
      * Script Properties like the password, and is never logged.
      */
-    DB_SSL_CLIENT_CERT: get('HESK_DB_SSL_CLIENT_CERT').replace(/\\n/g, '\n').trim(),
-    DB_SSL_CLIENT_KEY: get('HESK_DB_SSL_CLIENT_KEY').replace(/\\n/g, '\n').trim(),
+    DB_SSL_CLIENT_CERT: agentNormalizePem_(get('HESK_DB_SSL_CLIENT_CERT')),
+    DB_SSL_CLIENT_KEY: agentNormalizePem_(get('HESK_DB_SSL_CLIENT_KEY')),
 
     /**
      * HESK table prefix (default 'hesk_'). It is concatenated into SQL, which
@@ -187,6 +188,42 @@ function getAgentConfig_() {
  * @param {string} prefix
  * @returns {string} the prefix when it is only [A-Za-z0-9_], else throws
  */
+/**
+ * Rebuilds PEM blocks from their base64 bodies. The Script Properties editor can
+ * flatten a pasted multi-line PEM (line breaks become spaces, or a literal "\n"), and a
+ * PEM with the wrong line breaks is rejected by Apps Script as a generic "server
+ * error". Each BEGIN/END block is re-emitted with 64-character lines; text with no
+ * PEM block is returned trimmed so a bad value still fails visibly downstream.
+ *
+ * @param {string} raw
+ * @returns {string}
+ */
+function agentNormalizePem_(raw) {
+  const text = String(raw || '').replace(/\\n/g, '\n');
+  const re = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g;
+  const blocks = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const body = m[2].replace(/\s+/g, '');
+    blocks.push('-----BEGIN ' + m[1] + '-----\n' + (body.match(/.{1,64}/g) || []).join('\n') +
+      '\n-----END ' + m[1] + '-----');
+  }
+  return blocks.length ? blocks.join('\n') : text.trim();
+}
+
+/**
+ * What the TLS properties look like, WITHOUT their contents: which PEM block types
+ * are present and how long each body is. Header lines are public; no body is shown.
+ */
+function agentDescribePem_(pem) {
+  if (!pem) return 'not set';
+  const re = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g;
+  const parts = [];
+  let m;
+  while ((m = re.exec(pem)) !== null) parts.push(m[1] + ' (' + m[2].replace(/\s+/g, '').length + ' base64 chars)');
+  return parts.length ? parts.join(', ') : 'set (' + pem.length + ' chars) but contains NO valid PEM block';
+}
+
 function agentSafePrefix_(prefix) {
   if (!/^[A-Za-z0-9_]*$/.test(prefix)) {
     throw new Error('HESK_TABLE_PREFIX may contain only letters, digits and underscores.');

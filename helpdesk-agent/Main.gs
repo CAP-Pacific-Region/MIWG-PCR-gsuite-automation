@@ -23,6 +23,18 @@ function previewHelpdeskAgent() {
   return runAgentWithLock_(cfg);
 }
 
+/**
+ * Editor-only: shows what the TLS properties hold, without their contents (block
+ * types and sizes only). For debugging a connection failure.
+ */
+function describeHelpdeskAgentTls() {
+  const cfg = getAgentConfig_();
+  console.log('HESK_DB_URL requests TLS: ' + (/useSSL=true|sslMode=(REQUIRED|VERIFY)/i.test(cfg.DB_URL)));
+  console.log('server certificate: ' + agentDescribePem_(cfg.DB_SSL_CERT));
+  console.log('client certificate: ' + agentDescribePem_(cfg.DB_SSL_CLIENT_CERT));
+  console.log('client key: ' + agentDescribePem_(cfg.DB_SSL_CLIENT_KEY));
+}
+
 /** Editor-only: installs the 10-minute trigger, replacing any existing one. */
 function installHelpdeskAgentTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) {

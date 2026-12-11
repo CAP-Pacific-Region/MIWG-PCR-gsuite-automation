@@ -52,6 +52,32 @@ section('With a certificate');
     [calls[0][1]._serverSslCertificate, flag(calls[0][1]._clientSslKey === CKEY)], [CERT, true]);
 }
 
+section('PEMs are rebuilt however the editor stored them');
+{
+  const body = 'A'.repeat(130);
+  const good = '-----BEGIN CERTIFICATE-----\n' + 'A'.repeat(64) + '\n' + 'A'.repeat(64) + '\nAA\n-----END CERTIFICATE-----';
+  const forms = {
+    'real line breaks': good,
+    'CRLF': good.replace(/\n/g, '\r\n'),
+    'literal backslash-n': good.replace(/\n/g, '\\n'),
+    'flattened to spaces': good.replace(/\n/g, ' '),
+    'one unbroken body': '-----BEGIN CERTIFICATE----- ' + body + ' -----END CERTIFICATE-----',
+    'leading/trailing blanks': '  \n' + good + '\n  '
+  };
+  const { mod } = load(Object.assign({}, tls, base));
+  for (const k of Object.keys(forms)) {
+    const { mod: m } = load(Object.assign({}, tls, base, { HESK_DB_SSL_CERT: forms[k] }));
+    check(k + ' -> 64-column PEM', m.getAgentConfig_().DB_SSL_CERT, good);
+  }
+  const two = good + '\n' + good.replace(/\n/g, ' ');
+  const { mod: m2 } = load(Object.assign({}, tls, base, { HESK_DB_SSL_CERT: two }));
+  check('a chain of two certificates keeps both blocks', (m2.getAgentConfig_().DB_SSL_CERT.match(/BEGIN CERTIFICATE/g) || []).length, 2);
+  const { mod: m3 } = load(Object.assign({}, tls, base, { HESK_DB_SSL_CERT: 'not a pem' }));
+  check('text with no PEM block is left visible, not invented', m3.getAgentConfig_().DB_SSL_CERT, 'not a pem');
+  const { mod: m4 } = load(Object.assign({}, tls, base, { HESK_DB_SSL_CLIENT_KEY: CKEY.replace(/\n/g, ' ') }));
+  check('a flattened RSA private key is rebuilt too', flag(m4.getAgentConfig_().DB_SSL_CLIENT_KEY === CKEY), true);
+}
+
 section('Without the full set');
 for (const [label, miss] of [['no client certificate', 'HESK_DB_SSL_CLIENT_CERT'], ['no client key', 'HESK_DB_SSL_CLIENT_KEY']]) {
   const p = Object.assign({}, tls, base); delete p[miss];

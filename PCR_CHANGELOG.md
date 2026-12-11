@@ -37,7 +37,7 @@ cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
 Apps Script needs the server's certificate passed explicitly. New Script Property
 `HESK_DB_SSL_CERT` (a public certificate, not a secret) is handed over as `_serverSslCertificate`,
 with user and password moved into the info object. TLS requested without a certificate now fails
-with an instruction instead of Google's opaque error. 0.6.2: Apps Script takes the three TLS arguments as a set, so `HESK_DB_SSL_CLIENT_CERT` and `HESK_DB_SSL_CLIENT_KEY` are passed too, and a partial set fails with an instruction. Tests: `test/HelpdeskAgent.connect.test.js`.
+with an instruction instead of Google's opaque error. 0.6.2: Apps Script takes the three TLS arguments as a set, so `HESK_DB_SSL_CLIENT_CERT` and `HESK_DB_SSL_CLIENT_KEY` are passed too, and a partial set fails with an instruction. 0.6.3: the properties editor can flatten a pasted PEM, and Apps Script answers a malformed one with a generic "server error", so each PEM is rebuilt from its base64 body; `describeHelpdeskAgentTls()` shows block types and sizes without contents. Tests: `test/HelpdeskAgent.connect.test.js`.
 
 ### Added — `helpdesk-agent/Reply.gs` 0.6.0: the reply path (Phase 2 step 5)
 
