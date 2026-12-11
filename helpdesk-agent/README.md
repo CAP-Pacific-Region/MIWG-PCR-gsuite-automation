@@ -48,11 +48,14 @@ days), so an exemption cannot become permanent.
 
 ## Setup
 
-1. **Script project (seniors) exists:** target `helpdesk-agent-seniors.clasp.json`; deploy with
-   `npm run push:helpdesk:seniors` (`--force`: the repo's manifest wins). Nothing to deploy as a
-   web app. The cadets instance has its own project owned by a cadet-tenant admin
-   (`helpdesk-agent-cadets.clasp.json`, `npm run push:helpdesk:cadets`; those scripts use
-   clasp's named login `--user cadets`, created with `npx clasp login --user cadets`).
+1. **Script projects exist, one per tenant, owned by that tenant's `automation@` account** (the
+   identity the trigger runs as, and the one with the send-as the reply step needs — not an
+   individual's admin account). Targets: `helpdesk-agent-seniors.clasp.json` and
+   `helpdesk-agent-cadets.clasp.json`. Each tenant's scripts use a **named clasp login**:
+   `npx clasp login --user automation-seniors` / `--user automation-cadets`, signed in as that
+   tenant's `automation@`, with the Apps Script API switched on at
+   script.google.com/home/usersettings. Deploy with `npm run push:helpdesk:seniors` /
+   `npm run push:helpdesk:cadets` (`--force`: the repo's manifest wins). Nothing to deploy as a web app.
 2. **Allow Google's IP ranges** on the HESK database host, and create a DB user:
    ```sql
    CREATE USER 'gas_agent'@'%' IDENTIFIED BY '...';
