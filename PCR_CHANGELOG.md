@@ -10,6 +10,94 @@ Individual source files carry their own SemVer version in their header
 (see [docs/VERSIONING.md](docs/VERSIONING.md)); the per-file version is noted
 next to each entry below.
 
+## [2026-12-09] — HESK help-desk agent scaffold (Phase 1)
+
+### Added — `helpdesk-agent/` 0.1.0: a fifth script project
+
+Watches HESK for two-step-verification and email-account tickets, classifies them, applies an
+identity gate (act only on the member CAPWATCH ties to the sender's address, found by CAPID —
+never on anything named in the ticket body), and stages a proposed action plus draft reply as a
+private HESK staff note. **Read-only scopes: it changes nothing in Workspace.** Account
+requests are checked against the same gate the nightly run uses (see below). Not yet run against
+a live HESK instance — see `helpdesk-agent/README.md`. Tests: `test/HelpdeskAgent.test.js`.
+
+### Added — `helpdesk-agent/Eligibility.gs` 0.2.0: `src/`'s account-eligibility gate
+
+An account request is proposed only if `updateAllMembers()` would create that account: ACTIVE,
+not in a holding unit, a member type this tenant provisions, not a cadet-lite grade (cadets), and
+Level I for new seniors (MbrAchievements **or** SeniorLevel.txt, the PR #84 fix). The profile
+rules and the Level I read are pinned against `src/config.gs` and `loadLevel1CompletedCapids()`
+by `test/HelpdeskAgent.eligibility.test.js`. Differences, both failing closed: a blank member
+type is refused, and the cadet-transition Level I exemption is not applied (it needs
+cross-tenant credentials), so a transitioning ex-cadet escalates with a hint.
+
+### Fixed — `helpdesk-agent/Hesk.gs` 0.7.0: HESK 3.7's customer tables
+
+Verified against the live schema (column names only): `hesk_tickets` no longer has `name`/`email`
+(the first preview died on `Unknown column 't.name'`). The sender is now the customer linked as
+`REQUESTER` (`ticket_to_customer` -> `customers`), the address HESK itself mails, and `u_email`
+is only a cross-check. **Fail closed:** if the two disagree, or a ticket has more than one
+REQUESTER, or the customer has no email, the address is blanked, so nothing is done for anyone and
+the reply pass refuses to mail. `hesk_replies` has no `name` column, so the reply insert now writes
+`message` and `message_html`. 0.7.1: `hesk_notes.attachments` is NOT NULL with no default, so the note insert (every staged plan) would have been refused in strict mode; it now sets `attachments = ''`. Tests: `test/HelpdeskAgent.hesk-schema.test.js` (mutation-checked
+7/7) and the fake DB now speaks the 3.7 shape.
+
+### Fixed — `helpdesk-agent/Hesk.gs` 0.6.1: TLS to a non-Cloud-SQL MySQL
+
+`useSSL=true` made `Jdbc.getConnection` fail with `Invalid argument: _serverSslCertificate`:
+Apps Script needs the server's certificate passed explicitly. New Script Property
+`HESK_DB_SSL_CERT` (a public certificate, not a secret) is handed over as `_serverSslCertificate`,
+with user and password moved into the info object. TLS requested without a certificate now fails
+with an instruction instead of Google's opaque error. 0.6.2: Apps Script takes the three TLS arguments as a set, so `HESK_DB_SSL_CLIENT_CERT` and `HESK_DB_SSL_CLIENT_KEY` are passed too, and a partial set fails with an instruction. 0.6.3: the properties editor can flatten a pasted PEM, and Apps Script answers a malformed one with a generic "server error", so each PEM is rebuilt from its base64 body; `describeHelpdeskAgentTls()` shows block types and sizes without contents. Tests: `test/HelpdeskAgent.connect.test.js`.
+
+### Added — `helpdesk-agent/Reply.gs` 0.6.0: the reply path (Phase 2 step 5)
+
+After a plan is executed the agent mails the requester itself (HESK's PHP mailer does not fire for
+direct database writes), records the reply on the ticket and resolves it. One recipient: the
+ticket's sender, and only if that is still the address the plan was made for. The text is the plan's
+code-built draft, never ticket text; the subject is forced to one line and carries the tracking id.
+Send, then record (a `replies` row + ticket status in one transaction), then ledger → `replied`, so
+a send that couldn't be recorded is recorded on retry without a second email; 3 counted attempts,
+then `reply-failed` and a staff note. `reply-only` plans (member already enrolled) are now executable
+as a no-op so they are answered too. Manifest adds `script.send_mail` (`MailApp`, not full Gmail);
+**the owner must re-authorize in each editor**; the DB user needs INSERT on `replies` and a
+column-limited UPDATE on `tickets` (README). New ledger column `reply_attempts` and states
+`replied`/`reply-failed`. Tests: `test/HelpdeskAgent.reply.test.js`, mutation-checked (12/12, one
+equivalent), including real transaction rollback in the fake DB.
+
+### Added — `helpdesk-agent/Execute.gs` 0.5.0: execute `add-2sv-group` (`AGENT_MODE=execute`)
+
+An approved plan that re-checks clean is carried out: the member's own account is added to the
+tenant's 2SV setup group. It acts on the fresh plan, refuses any group but `TENANT_2SV_SETUP_GROUP`,
+is idempotent, reads membership back, and is bounded to 3 attempts before `failed` and a note to
+staff. `stage` mode (the default write mode) never executes, so it doubles as the off switch. The
+manifest swaps the read-only group scope for `admin.directory.group.member` — the only Directory
+write; the user scope stays read-only, so the agent cannot create, edit or delete an account.
+**The project owner must re-authorize in each editor before the trigger can run.** The reply to the
+requester is still not sent (next step). Tests: `test/HelpdeskAgent.execute.test.js`,
+mutation-checked, including a pin on the manifest's scopes.
+
+### Added — `helpdesk-agent/Approval.gs` 0.4.0: approvals, ledger state machine, re-plan guard
+
+A staged plan is approved by a private HESK staff note, `/approve <plan id>`: only from an
+active staff user other than the agent (optionally on `HESK_APPROVER_IDS`), only for that plan,
+only after it was staged. The ledger moves `staged → approved → …` by a single conditional
+`UPDATE`, so two runs cannot both claim a plan. An approved plan is **re-planned against live
+state** and must produce the same plan id, otherwise it goes `stale` with a note and nothing is
+done; a stored plan is never replayed. Executes nothing yet. New ledger columns and grants in the
+README (`approved_by`, `approval_note_id`, `approved_at`, `detail`; `UPDATE` on the ledger,
+`SELECT` on `hesk_users`). Tests: `test/HelpdeskAgent.approval.test.js`, mutation-checked.
+
+### Added — `helpdesk-agent/Ranking.gs` 0.3.0: `src/`'s duplicate-account ranking
+
+When a member holds several accounts the agent acts on the one they actually use — most recent
+login first, then active, tenant domain, canonical name, no collision suffix, newest — and no
+longer counts a retired twin (`duplicate_retired_capid` marker) as a live account. Pinned against
+`src/` and `admin-webapp/` over 600 generated account sets. Added: a **live-twin guard** — if
+the runner-up is also active and signed in within 30 days (`AGENT_LIVE_TWIN_DAYS`) the agent
+escalates instead of choosing, because parking the wrong twin in the 2SV group would leave the
+account actually in use locked out while the ticket reads as handled.
+
 ## [2026-10-12] — the backfill duplicated rows for any month but this one
 
 ### Fixed — SendRetentionEmail.gs 1.10.0: duplicate protection read the wrong month
